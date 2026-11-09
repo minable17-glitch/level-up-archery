@@ -106,6 +106,20 @@ export default function AdminAssessment({ classId }) {
   const lastAnalyzeRef = useRef(0);
   const dragRef = useRef(null);
 
+  // drawLoop()는 requestAnimationFrame으로 스스로를 계속 다시 호출하는 루프라,
+  // 처음 시작될 때의 클로저에 캡처된 state 값을 영원히 그대로 보게 된다(리렌더로
+  // state가 바뀌어도 반영 안 됨 — 그래서 구멍 드래그가 화면에 전혀 반영되지
+  // 않는 버그가 있었음). 루프 안에서 읽는 값은 전부 커밋 후 useEffect로
+  // 최신값을 동기화해두는 ref로 옮겨서, 루프가 항상 지금 state를 보게 한다.
+  const circleRef = useRef(null);
+  const calibratingRef = useRef(calibrating);
+  const detectingRef = useRef(detecting);
+  const selectedStudentRef = useRef(selectedStudent);
+  useEffect(() => { circleRef.current = circle; }, [circle]);
+  useEffect(() => { calibratingRef.current = calibrating; }, [calibrating]);
+  useEffect(() => { detectingRef.current = detecting; }, [detecting]);
+  useEffect(() => { selectedStudentRef.current = selectedStudent; }, [selectedStudent]);
+
   function stopCamera() {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
@@ -157,15 +171,15 @@ export default function AdminAssessment({ classId }) {
       const ctx = canvas.getContext('2d');
       ctx.drawImage(video, 0, 0, w, h);
 
-      if (circle) {
-        ctx.strokeStyle = calibrating ? '#ffcc33' : '#2f7a4f';
+      if (circleRef.current) {
+        ctx.strokeStyle = calibratingRef.current ? '#ffcc33' : '#2f7a4f';
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.arc(circle.cx * w, circle.cy * h, circle.r * Math.min(w, h), 0, Math.PI * 2);
+        ctx.arc(circleRef.current.cx * w, circleRef.current.cy * h, circleRef.current.r * Math.min(w, h), 0, Math.PI * 2);
         ctx.stroke();
       }
 
-      if (detecting && circle) {
+      if (detectingRef.current && circleRef.current) {
         maybeAnalyzeFrame(video, w, h, performance.now());
       }
     }
@@ -186,7 +200,7 @@ export default function AdminAssessment({ classId }) {
     const frame = ctx.getImageData(0, 0, aw, ah).data;
 
     if (!engineRef.current) {
-      engineRef.current = createShotDetectionEngine(circle);
+      engineRef.current = createShotDetectionEngine(circleRef.current);
       engineRef.current.reset(frame);
       return;
     }
@@ -198,7 +212,7 @@ export default function AdminAssessment({ classId }) {
     setLastEvent({ passed });
     setTimeout(() => setLastEvent((cur) => (cur && cur.passed === passed ? null : cur)), 1200);
     try {
-      const row = await adminAddAssessmentResult(selectedStudent.student_id, passed, 'auto');
+      const row = await adminAddAssessmentResult(selectedStudentRef.current.student_id, passed, 'auto');
       setResults((prev) => [row, ...prev]);
     } catch (err) {
       setResultsError(err.message || '기록 저장에 실패했어요.');
