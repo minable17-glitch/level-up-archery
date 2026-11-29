@@ -263,7 +263,19 @@ function AuthScreen({ onLoggedIn, onExit }) {
   );
 }
 
-function ClassPicker({ onSelect, onLogout }) {
+const DRIVE_NOTICES = {
+  ok: { ok: true, text: '✅ 구글 드라이브가 연결됐어요. 이제 학생들이 영상을 낼 수 있어요. (학급 → 채점 탭에서 연결된 계정을 볼 수 있어요)' },
+  denied: { ok: false, text: '구글 드라이브 연결을 취소했어요. 필요하면 학급 → 채점 탭에서 다시 연결해 주세요.' },
+  error: { ok: false, text: '구글 드라이브 연결에 실패했어요. 학급 → 채점 탭에서 다시 시도해 주세요.' },
+};
+
+// 구글 허락 화면에서 돌아올 때 붙어 오는 ?drive=ok|denied|error
+function readDriveNotice() {
+  const result = new URL(window.location.href).searchParams.get('drive');
+  return result ? DRIVE_NOTICES[result] || DRIVE_NOTICES.error : null;
+}
+
+function ClassPicker({ onSelect, onLogout, notice }) {
   const [classes, setClasses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -313,6 +325,7 @@ function ClassPicker({ onSelect, onLogout }) {
         <div className="sub">관리할 학급을 골라주세요</div>
       </div>
       <div className="app-main">
+        {notice && <div className={`msg ${notice.ok ? 'msg-ok' : 'msg-error'}`}>{notice.text}</div>}
         <div className="card">
           <h2>내 학급 목록</h2>
           {loading && <p className="muted">불러오는 중...</p>}
@@ -408,6 +421,14 @@ export default function AdminTab({ onExit }) {
   const [teacher, setTeacher] = useState(() => getTeacherSession());
   const [selectedClass, setSelectedClass] = useState(null);
   const [subTab, setSubTab] = useState('records');
+  const [driveNotice] = useState(readDriveNotice);
+  useEffect(() => {
+    // 새로고침해도 안내가 다시 뜨지 않게 주소에서 지움
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('drive')) return;
+    url.searchParams.delete('drive');
+    window.history.replaceState(null, '', url.toString());
+  }, []);
 
   async function handleLogout() {
     await apiLogout();
@@ -421,7 +442,7 @@ export default function AdminTab({ onExit }) {
   }
 
   if (!selectedClass) {
-    return <ClassPicker onSelect={setSelectedClass} onLogout={handleLogout} />;
+    return <ClassPicker onSelect={setSelectedClass} onLogout={handleLogout} notice={driveNotice} />;
   }
 
   return (

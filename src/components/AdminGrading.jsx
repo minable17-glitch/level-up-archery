@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
   adminListStudents, adminListArcheryGrades, adminUpsertArcheryGrade,
-  adminListAssessmentResults,
+  adminListAssessmentResults, adminListVideoSubmissions,
 } from '../lib/api';
+import DriveConnect from './DriveConnect';
+import VideoReview from './VideoReview';
 import { scoreAccuracy, scorePosture, scoreReflection, buildGradesCsv } from '../lib/archeryScore';
 
 const SHOT_COUNT = 8;
@@ -52,7 +54,7 @@ function Segmented({ value, onChange }) {
   );
 }
 
-function GradingForm({ student, initialGrade, onSaved, onBack }) {
+function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, onBack, onNext }) {
   const [g, setG] = useState(initialGrade);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -73,13 +75,14 @@ function GradingForm({ student, initialGrade, onSaved, onBack }) {
   const reflection = scoreReflection(g.sincerity, g.technique, g.lifelink, g.refAbsent);
   const total = accuracy + posture + reflection;
 
-  async function handleSave() {
+  async function handleSave(goNext) {
     setSaving(true);
     setError('');
     try {
       await adminUpsertArcheryGrade(student.student_id, g);
       setSaved(true);
       onSaved(student.student_id, g);
+      if (goNext) onNext();
     } catch (err) {
       setError(err.message || '저장에 실패했어요.');
     } finally {
@@ -95,6 +98,8 @@ function GradingForm({ student, initialGrade, onSaved, onBack }) {
           {student.student_number} {student.name} 채점
         </h2>
       </div>
+
+      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} />}
 
       <div className="card">
         <h2>① 슈팅 정확도 <span className="muted" style={{ fontWeight: 400, fontSize: 13 }}>— {accuracy} / 10점</span></h2>
@@ -188,9 +193,16 @@ function GradingForm({ student, initialGrade, onSaved, onBack }) {
         </div>
         {error && <div className="msg msg-error" style={{ marginTop: 10 }}>{error}</div>}
         {saved && <div className="msg msg-ok" style={{ marginTop: 10 }}>저장했어요.</div>}
-        <button className="btn btn-accent btn-block" type="button" onClick={handleSave} disabled={saving} style={{ marginTop: 10 }}>
-          {saving ? '저장 중...' : '저장'}
-        </button>
+        <div className="row" style={{ marginTop: 10 }}>
+          {onNext && (
+            <button className="btn btn-accent" type="button" onClick={() => handleSave(true)} disabled={saving} style={{ flex: 1 }}>
+              {saving ? '저장 중...' : '저장하고 다음 학생 ▶'}
+            </button>
+          )}
+          <button className={`btn ${onNext ? 'btn-outline' : 'btn-accent'}`} type="button" onClick={() => handleSave(false)} disabled={saving} style={onNext ? {} : { flex: 1 }}>
+            {saving && !onNext ? '저장 중...' : '저장'}
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -203,6 +215,8 @@ export default function AdminGrading({ classId }) {
   const [error, setError] = useState('');
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [initialGrade, setInitialGrade] = useState(null);
+  const [videos, setVideos] = useState([]); // 최신순
+  const [videosError, setVideosError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -219,8 +233,21 @@ export default function AdminGrading({ classId }) {
         if (!cancelled) setLoading(false);
       }
     })();
+    // 영상 목록은 따로: 못 불러와도(영상 SQL을 아직 안 돌렸어도) 채점은 그대로 쓸 수 있게
+    adminListVideoSubmissions(classId)
+      .then((v) => { if (!cancelled) { setVideos(v); setVideosError(''); } })
+      .catch((e) => { if (!cancelled) setVideosError(e?.message || '영상 목록을 불러오지 못했어요.'); });
     return () => { cancelled = true; };
   }, [classId]);
+
+  const videosByStudent = {};
+  for (const v of videos) (videosByStudent[v.student_id] ||= []).push(v);
+
+  // 다음 학생: 지금 학생 뒤에서 "영상은 냈는데 아직 채점 안 한" 학생을 먼저, 없으면 바로 다음 학생
+  function nextStudentAfter(studentId) {
+    const after = students.slice(students.findIndex((s) => s.student_id === studentId) + 1);
+    return after.find((s) => videosByStudent[s.student_id]?.length && !gradesByStudent[s.student_id]) || after[0] || null;
+  }
 
   async function openStudent(student) {
     setSelectedStudent(student);
@@ -282,18 +309,28 @@ export default function AdminGrading({ classId }) {
   if (loading) return <div className="card center muted">불러오는 중...</div>;
   if (error) return <div className="card msg msg-error">{error}</div>;
 
+  if (selectedStudent && !initialGrade) return <div className="card center muted">불러오는 중...</div>;
+
   if (selectedStudent && initialGrade) {
+    const next = nextStudentAfter(selectedStudent.student_id);
     return (
       <GradingForm
+        key={selectedStudent.student_id}
         student={selectedStudent}
         initialGrade={initialGrade}
+        videos={videosByStudent[selectedStudent.student_id] || []}
+        onDeleteVideo={(id) => setVideos((prev) => prev.filter((v) => v.id !== id))}
         onSaved={handleSaved}
         onBack={() => { setSelectedStudent(null); setInitialGrade(null); }}
+        onNext={next ? () => { setInitialGrade(null); openStudent(next); window.scrollTo(0, 0); } : null}
       />
     );
   }
 
   return (
+    <>
+    <DriveConnect />
+    {videosError && <div className="msg msg-error">영상 목록을 불러오지 못했어요({videosError}). 영상 제출용 SQL을 아직 실행하지 않았다면 실행해 주세요. 채점은 그대로 할 수 있어요.</div>}
     <div className="card">
       <h2>📝 수행평가 채점 (정확도10 + 자세5 + 성찰5 = 20점)</h2>
       <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>학생을 눌러 채점하세요. 저장은 학생별로 덮어쓰기 돼요(다시 열어서 고칠 수 있어요).</p>
@@ -302,14 +339,16 @@ export default function AdminGrading({ classId }) {
         <>
           <div className="scroll-x">
             <table className="admin-table">
-              <thead><tr><th>학번</th><th>이름</th><th>정확도</th><th>자세</th><th>성찰</th><th>총점</th></tr></thead>
+              <thead><tr><th>학번</th><th>이름</th><th>영상</th><th>정확도</th><th>자세</th><th>성찰</th><th>총점</th></tr></thead>
               <tbody>
                 {students.map((s) => {
                   const grade = gradesByStudent[s.student_id];
+                  const nVideos = videosByStudent[s.student_id]?.length || 0;
                   return (
                     <tr key={s.student_id} onClick={() => openStudent(s)} style={{ cursor: 'pointer' }}>
                       <td>{s.student_number}</td>
                       <td style={{ textDecoration: 'underline' }}>{s.name}</td>
+                      <td>{nVideos ? `🎥${nVideos > 1 ? ` ${nVideos}` : ''}` : '-'}</td>
                       <td>{grade ? grade.accuracy_score : '-'}</td>
                       <td>{grade ? grade.posture_score : '-'}</td>
                       <td>{grade ? grade.reflection_score : '-'}</td>
@@ -326,5 +365,6 @@ export default function AdminGrading({ classId }) {
         </>
       )}
     </div>
+    </>
   );
 }

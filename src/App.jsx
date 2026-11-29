@@ -8,7 +8,8 @@ import AdminTab from './components/AdminTab';
 import { getSession, clearSession, getTeacherSession } from './lib/session';
 import { logout as apiLogout } from './lib/api';
 import { startAutoFlush } from './lib/offlineQueue';
-import { TargetIcon, ChartIcon } from './components/icons';
+import VideoSubmit from './components/VideoSubmit';
+import { TargetIcon, ChartIcon, CameraIcon } from './components/icons';
 
 // 오프라인 중에 쓴 기록/성찰 답변을 인터넷이 연결되면 자동으로 재전송.
 startAutoFlush();
@@ -16,6 +17,7 @@ startAutoFlush();
 const TABS = [
   { key: 'days', label: '일차', Icon: TargetIcon },
   { key: 'records', label: '내 기록', Icon: ChartIcon },
+  { key: 'video', label: '영상 제출', Icon: CameraIcon },
 ];
 
 export default function App() {
@@ -88,6 +90,7 @@ export default function App() {
           <DayView day={selectedDay} onBack={() => setSelectedDay(null)} />
         )}
         {activeTab === 'records' && <MyRecordsTab classId={student.classId} />}
+        {activeTab === 'video' && <VideoSubmit />}
       </div>
       <div className="bottom-nav">
         {TABS.map((t) => (

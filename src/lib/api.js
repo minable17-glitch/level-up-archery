@@ -424,6 +424,27 @@ export async function adminGetArcheryGrade(studentId) {
   return data?.[0] || null;
 }
 
+// ── 수행평가 영상 (파일은 선생님 드라이브, 올리기는 lib/drive.js) ──────────────
+
+export async function myVideoSubmissions() {
+  const { data, error } = await supabase.rpc('my_video_submissions');
+  if (error) throw error;
+  return data || [];
+}
+
+export async function adminListVideoSubmissions(classId) {
+  const { data, error } = await supabase.rpc('admin_list_video_submissions', { p_class_id: classId });
+  if (error) throw error;
+  return data || [];
+}
+
+// 기록을 지우고 그 영상의 드라이브 파일 id를 돌려준다.
+export async function adminDeleteVideoSubmission(id) {
+  const { data, error } = await supabase.rpc('admin_delete_video_submission', { p_id: id });
+  if (error) throw error;
+  return data;
+}
+
 export async function adminListArcheryGrades(classId) {
   const { data, error } = await supabase.rpc('admin_list_archery_grades', { p_class_id: classId });
   if (error) throw error;

@@ -1338,3 +1338,80 @@ begin
 end;
 $$;
 grant execute on function admin_list_archery_grades(uuid) to anon, authenticated;
+
+-- ── 수행평가 영상 제출 (학생 폰 → 학급 담당 교사의 구글 드라이브) ──────
+-- 영상 파일은 드라이브에, 제출 기록만 여기에. 드라이브 열쇠·제출 기록 쓰기는 엣지 함수
+-- (supabase/functions/archery-drive, service role)만 한다. 학생이 다른 학생 이름으로 기록을
+-- 남기지 못하게, 기록은 함수가 드라이브 파일의 주인(appProperties.student_id)을 확인한 뒤에만 넣는다.
+
+create table if not exists teacher_drive (
+  teacher_id uuid primary key references teachers(id) on delete cascade,
+  refresh_token text,
+  email text,
+  root_folder_id text,
+  connected boolean not null default false,
+  oauth_nonce text,
+  oauth_return_to text,
+  oauth_expires_at timestamptz,
+  updated_at timestamptz not null default now()
+);
+alter table teacher_drive enable row level security;
+-- 정책 없음 = 화면(anon/authenticated)에서는 못 읽음. 열쇠는 엣지 함수만 다룬다.
+
+create table if not exists video_submissions (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid not null references students(id) on delete cascade,
+  class_id uuid not null references classes(id) on delete cascade,
+  class_name text,
+  student_number text,
+  student_name text,
+  drive_file_id text not null unique,
+  drive_link text,
+  file_name text,
+  size_bytes bigint,
+  mime_type text,
+  duration_sec int,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_video_submissions_class on video_submissions(class_id, created_at desc);
+create index if not exists idx_video_submissions_student on video_submissions(student_id, created_at desc);
+alter table video_submissions enable row level security;
+
+create or replace function my_video_submissions()
+returns table(id uuid, file_name text, size_bytes bigint, duration_sec int, created_at timestamptz)
+language sql security definer set search_path = public, extensions as $$
+  select v.id, v.file_name, v.size_bytes, v.duration_sec, v.created_at
+  from video_submissions v
+  join students s on s.id = v.student_id
+  where s.auth_user_id = auth.uid()
+  order by v.created_at desc;
+$$;
+grant execute on function my_video_submissions() to anon, authenticated;
+
+create or replace function admin_list_video_submissions(p_class_id uuid)
+returns setof video_submissions
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform assert_class_owner(p_class_id);
+  return query select * from video_submissions where video_submissions.class_id = p_class_id order by video_submissions.created_at desc;
+end;
+$$;
+grant execute on function admin_list_video_submissions(uuid) to anon, authenticated;
+
+-- 기록을 지우고 드라이브 파일 id를 돌려준다(브라우저가 그 파일을 드라이브 휴지통으로 보냄).
+create or replace function admin_delete_video_submission(p_id uuid)
+returns text
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_row video_submissions%rowtype;
+begin
+  select * into v_row from video_submissions where video_submissions.id = p_id;
+  if v_row.id is null then
+    raise exception '영상 기록을 찾을 수 없어요';
+  end if;
+  perform assert_student_owner(v_row.student_id);
+  delete from video_submissions where video_submissions.id = p_id;
+  return v_row.drive_file_id;
+end;
+$$;
+grant execute on function admin_delete_video_submission(uuid) to anon, authenticated;

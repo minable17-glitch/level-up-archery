@@ -284,3 +284,22 @@ supabase/schema.sql            전체 스키마 + RPC 함수 (Supabase SQL Edito
 **DB 변경 있음 — 아래 SQL을 Supabase SQL Editor(https://supabase.com/dashboard/project/uufwydjebpxydyjjseix/sql/new)에서 실행해주세요.** (`archery_grades` 테이블 + `admin_upsert_archery_grade`/`admin_get_archery_grade`/`admin_list_archery_grades` 함수 3개 — schema.sql 맨 아래 §15 해당 부분 참고)
 
 **(추가) 정확도를 발별 명중/불발로 입력.** 사용자 요청("1번 명중, 2번 불발 이렇게"). −/+ 스테퍼 대신 1~8번 버튼을 누를 때마다 명중↔불발이 바뀌고, 명중 개수가 곧 명중 발수가 된다. 어느 화살이 맞았는지를 다시 열어도 그대로 보이게 `archery_grades.shots boolean[]` 컬럼을 추가해 발별 결과를 저장한다 — `admin_upsert_archery_grade`에 `p_shots`를 추가했고, 값이 오면 **서버가 직접 명중 개수를 세서** 점수를 계산한다(클라이언트가 보낸 p_hits는 무시). 함수 인자가 바뀌어서 예전 시그니처는 `drop function`으로 지운 뒤 다시 만든다(안 지우면 오버로드가 두 개 생겨 RPC 호출이 모호해짐). 아직 채점 안 한 학생은 카메라 자동판정의 첫 8발을 **순서대로** 프리필한다. CSV에도 `발별(1~8번)` 열(예: `OOXOOXOO`)을 추가했다. 예전에 발별 기록 없이 저장된 학생은 앞에서부터 명중 발수만큼 명중으로 보여준다.
+
+## 16. 수행평가 촬영 영상 제출 (학생 폰 → 학급 담당 교사 구글 드라이브) + 영상 보며 채점
+
+캐치볼 평가 앱(`minable17-glitch/catchball-eval`)에서 실제 수업(190명·영상 300여 편)으로 다듬은 기능을 인수인계서(영상제출-인수인계.md)대로 옮겨 왔다. 학생은 구글 로그인 없이 올리고, 영상은 선생님 드라이브에, 제출 기록만 DB에. 자동 판정은 하지 않고 **영상을 보며 사람이 채점**(인수인계서 7-8).
+
+**캐치볼과 다른 점 — 선생님이 여러 명.** 엣지 함수 `supabase/functions/archery-drive`가 부른 사람을 직접 확인한다: 선생님(`teachers.auth_user_id`)이면 그 선생님 드라이브, 학생(`students.auth_user_id` → `classes.teacher_id`)이면 **그 학급 담당 선생님** 드라이브. 열쇠는 교사별 `teacher_drive` 표(RLS 켜고 정책 없음 = service role 만), 액세스 토큰 캐시·OAuth state 도 교사별.
+
+**보안:** 제출 기록(`video_submissions`)은 클라이언트 RPC 가 아니라 함수가 `finish_upload` 에서 넣는다. 업로드를 시작할 때 드라이브 파일에 `appProperties.student_id` 를 심어 두고, 끝날 때 그게 부른 학생과 같은지 확인한다 — 같은 반 다른 학생 파일 id 로 기록을 남길 수 없다. 파일·폴더 이름(학번_이름, 학급)도 클라이언트 값이 아니라 DB 값으로 함수가 정한다. 같은 파일을 두 번 finish 해도 기록은 하나(`drive_file_id unique`).
+
+- 브라우저: `lib/drive.js`(캐치볼 drive.js — 조각 업로드·이어 올리기·멈춤 감지·중계 경로 그대로. 바뀐 것: 함수 이름, **세션이 없으면 익명 세션을 새로 만들지 않고 "다시 로그인" 안내**(§13), 학생 정보는 안 보냄), `lib/keepAwake.js`(그대로), `lib/recorder.js`(live.js 앞부분).
+- 학생: 하단 탭 **"영상 제출"**(`VideoSubmit.jsx` + `VideoCapture.jsx`). 앱 안 촬영(전체 화면 카메라 → 촬영 → **확인 화면** → 올리기/다시 찍기, 최대 3분) 또는 찍어 둔 영상(`capture` 속성 없음, "파일 앱에서 고르기" 예비 입력, 고르자마자 `probeFile`). 담당 선생님이 드라이브를 연결 안 했으면 들어오자마자 안내하고 버튼을 끈다(`ready` 액션). 수파베이스 저장소로의 대체 저장은 넣지 않았다(기존 `content-uploads` 버킷은 공개라 학생 영상에 부적합).
+- 선생님: 채점 탭 위에 **드라이브 연결/끊기**(`DriveConnect.jsx`), 명단에 🎥 영상 개수, 학생 채점 화면 맨 위에 **영상**(`VideoReview.jsx`: 최신 영상 기본·고르기, 0.5~2배, ±5초, 브라우저 녹화 webm 길이 알아내기, 지우기 = 기록 삭제 + 드라이브 휴지통), **"저장하고 다음 학생 ▶"**(영상은 냈는데 미채점인 다음 학생 우선). 구글 허락 후 `?drive=ok` 로 돌아오면 학급 선택 화면에 안내.
+- 영상 목록을 못 불러와도(SQL 미실행 등) 채점 화면은 그대로 쓸 수 있게 따로 불러온다.
+
+**시험(인수인계서 9장 방식):** ① `schema.sql` 전체를 로컬 Postgres 16 에 스텁(auth.uid, 역할, storage)과 함께 실행 + 새 구역 두 번 실행해도 안전 + 권한(남의 학급 조회·삭제 거부, anon 은 열쇠 표 0행). ② **실제 함수 코드**를 Node + 작은 Deno 흉내로 띄우고 가짜 수파베이스·가짜 구글(OAuth, Drive 폴더·파일, 이어 올리기 308/200)에 연결해 29가지 확인(OAuth 왕복, 교사별 드라이브 분리, 남의 파일로 기록 거부, 역할 검사, 중계 경로, 끊기/재연결). ③ Playwright + 가짜 카메라로 선생님 연결 → 학생 촬영·확인·업로드 → 30MB 파일 8MB 조각 4번 → 선생님 영상 재생·속도·지우기 → 채점 후 다음 학생까지 18가지. 시험 스크립트는 세션 임시 폴더라 저장소에 없음.
+
+**운영 주의(인수인계서 7-1):** 수업에서 쓰기 시작한 뒤에는 이 RPC/함수 액션의 인자를 바꾸지 말 것 — 새로고침 안 한 폰(+PWA 캐시)이 예전 모양으로 불러서 막힌다. 바꿔야 하면 새 이름으로 추가.
+
+**설정(선생님이 할 일):** `supabase/functions/archery-drive/README.md` — SQL 실행 → 구글 OAuth 클라이언트(리디렉션 URI `https://uufwydjebpxydyjjseix.supabase.co/functions/v1/archery-drive`) → Secrets(`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) → 함수 배포 + JWT 확인 끄기 → 앱 채점 탭에서 연결.

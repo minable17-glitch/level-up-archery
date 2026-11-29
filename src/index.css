@@ -594,3 +594,122 @@ img.content-image {
   margin-bottom: 12px;
   display: block;
 }
+
+/* ── 영상 제출: 진행 막대, 앱 안 촬영(전체 화면 카메라) ── */
+.progress-bar {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  overflow: hidden;
+  margin: 8px 0 6px;
+}
+.progress-bar > div {
+  height: 100%;
+  background: var(--primary);
+  transition: width 0.2s;
+}
+.video-box {
+  width: 100%;
+  max-height: 60vh;
+  border-radius: 12px;
+  background: #000;
+  display: block;
+}
+
+.cam-full {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: #000;
+  display: flex;
+  flex-direction: column;
+}
+.cam-full.is-hidden {
+  display: none;
+}
+.cam-view {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.cam-view video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.cam-top {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+.cam-pill {
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.cam-pill.rec .dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ff3b30;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.cam-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: 16px;
+  padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
+  background: #000;
+}
+.cam-bar .btn {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  min-width: 72px;
+}
+.cam-shutter {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  border: 4px solid #fff;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.cam-shutter span {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: #ff3b30;
+  transition: all 0.15s;
+}
+.cam-shutter.is-rec span {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+/* 가로로 들고 찍을 때는 버튼 줄을 오른쪽 세로로 */
+@media (orientation: landscape) and (max-height: 560px) {
+  .cam-full {
+    flex-direction: row;
+  }
+  .cam-bar {
+    flex-direction: column;
+    padding: 16px calc(14px + env(safe-area-inset-right)) 16px 14px;
+  }
+}

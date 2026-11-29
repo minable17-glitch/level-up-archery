@@ -1,0 +1,111 @@
+import { useEffect, useRef, useState } from 'react';
+import { adminDeleteVideoSubmission } from '../lib/api';
+import { fetchDriveVideo, trashDriveFile } from '../lib/drive';
+
+const MB = 1024 * 1024;
+const SPEEDS = [0.5, 1, 1.5, 2];
+
+function formatWhen(iso) {
+  const d = new Date(iso);
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+// 영상 하나 받아서 재생(속도 조절, ±5초). 다른 영상을 고르면 key 가 바뀌어 새로 만들어짐.
+function DrivePlayer({ fileId }) {
+  const [state, setState] = useState('loading'); // loading | ready | error
+  const [pct, setPct] = useState(null);
+  const [error, setError] = useState('');
+  const [url, setUrl] = useState(null);
+  const [speed, setSpeed] = useState(1);
+  const videoRef = useRef(null);
+
+  useEffect(() => {
+    let cancelled = false, objectUrl = null;
+    fetchDriveVideo(fileId, (p) => { if (!cancelled) setPct(Math.round(p * 100)); })
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+        setState('ready');
+      })
+      .catch((e) => { if (!cancelled) { setState('error'); setError(e?.message || '영상을 불러오지 못했어요.'); } });
+    return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [fileId]);
+
+  // 브라우저에서 녹화한 webm 은 길이 정보가 없어 재생 막대가 안 움직임 → 끝으로 한 번 건너뛰어 길이를 알아냄
+  function onLoadedMetadata() {
+    const v = videoRef.current;
+    if (!v) return;
+    v.playbackRate = speed;
+    if (Number.isFinite(v.duration)) return;
+    const done = () => { v.removeEventListener('durationchange', done); v.currentTime = 0; };
+    v.addEventListener('durationchange', done);
+    v.currentTime = 1e9;
+  }
+
+  function pickSpeed(s) { setSpeed(s); if (videoRef.current) videoRef.current.playbackRate = s; }
+  function jump(d) { const v = videoRef.current; if (v) v.currentTime = Math.max(0, (v.currentTime || 0) + d); }
+
+  if (state === 'loading') return <p className="muted center">영상을 가져오는 중...{pct != null ? ` ${pct}%` : ''}</p>;
+  if (state === 'error') return <div className="msg msg-error">⚠️ {error}</div>;
+  return (
+    <>
+      <video ref={videoRef} className="video-box" src={url} controls playsInline onLoadedMetadata={onLoadedMetadata} />
+      <div className="row" style={{ alignItems: 'center', marginTop: 8, gap: 6 }}>
+        <button type="button" className="btn btn-outline" style={{ padding: '6px 10px' }} onClick={() => jump(-5)}>◀ 5초</button>
+        <button type="button" className="btn btn-outline" style={{ padding: '6px 10px' }} onClick={() => jump(5)}>5초 ▶</button>
+        {SPEEDS.map((s) => (
+          <button key={s} type="button" className={`pill ${speed === s ? 'active' : ''}`} style={{ padding: '6px 10px' }} onClick={() => pickSpeed(s)}>{s}배</button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+// 선생님 채점 화면 위쪽: 학생이 낸 영상 보기·지우기. videos 는 최신순.
+export default function VideoReview({ videos, onDeleted }) {
+  const [selectedId, setSelectedId] = useState(videos[0]?.id ?? null);
+  const [deleting, setDeleting] = useState(false);
+  const selected = videos.find((v) => v.id === selectedId) || videos[0] || null;
+
+  async function remove() {
+    if (!selected) return;
+    if (!window.confirm('이 영상을 지울까요? 제출 기록이 지워지고 드라이브의 영상은 휴지통으로 가요.')) return;
+    setDeleting(true);
+    try {
+      const fileId = await adminDeleteVideoSubmission(selected.id);
+      try { await trashDriveFile(fileId || selected.drive_file_id); }
+      catch (e) { window.alert('기록은 지웠지만 드라이브 영상을 휴지통으로 옮기지 못했어요: ' + (e?.message || '')); }
+      setSelectedId(null);
+      onDeleted(selected.id);
+    } catch (e) {
+      window.alert('영상을 지우지 못했어요: ' + (e?.message || ''));
+    } finally { setDeleting(false); }
+  }
+
+  if (!selected) return null;
+
+  return (
+    <div className="card">
+      <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+        <h2 style={{ margin: 0 }}>🎥 제출 영상</h2>
+        {selected.drive_link && <a href={selected.drive_link} target="_blank" rel="noreferrer" className="muted" style={{ fontSize: 12.5 }}>드라이브에서 보기</a>}
+      </div>
+      {videos.length > 1 && (
+        <div className="field" style={{ marginBottom: 8 }}>
+          <select value={selected.id} onChange={(e) => setSelectedId(e.target.value)}>
+            {videos.map((v, i) => (
+              <option key={v.id} value={v.id}>
+                {i === 0 ? '최신 · ' : ''}{formatWhen(v.created_at)}{v.size_bytes ? ` · ${Math.round((v.size_bytes / MB) * 10) / 10}MB` : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      <DrivePlayer key={selected.id} fileId={selected.drive_file_id} />
+      <button type="button" className="btn btn-outline" onClick={remove} disabled={deleting} style={{ marginTop: 10, padding: '6px 10px', fontSize: 12.5 }}>
+        {deleting ? '지우는 중...' : '이 영상 지우기'}
+      </button>
+    </div>
+  );
+}
