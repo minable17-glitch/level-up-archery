@@ -396,3 +396,35 @@ export async function adminSummarizeAssessmentResults(classId) {
   if (error) throw error;
   return data || [];
 }
+
+// ── 수행평가 성적(정확도10 + 자세5 + 성찰5 = 20점) ──────────────
+
+export async function adminUpsertArcheryGrade(studentId, g) {
+  const { data, error } = await supabase.rpc('admin_upsert_archery_grade', {
+    p_student_id: studentId,
+    p_hits: g.hits,
+    p_acc_absent: g.accAbsent,
+    p_stance: g.stance,
+    p_draw: g.draw,
+    p_anchor: g.anchor,
+    p_pos_absent: g.posAbsent,
+    p_sincerity: g.sincerity,
+    p_technique: g.technique,
+    p_lifelink: g.lifelink,
+    p_ref_absent: g.refAbsent,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function adminGetArcheryGrade(studentId) {
+  const { data, error } = await supabase.rpc('admin_get_archery_grade', { p_student_id: studentId });
+  if (error) throw error;
+  return data?.[0] || null;
+}
+
+export async function adminListArcheryGrades(classId) {
+  const { data, error } = await supabase.rpc('admin_list_archery_grades', { p_class_id: classId });
+  if (error) throw error;
+  return data || [];
+}

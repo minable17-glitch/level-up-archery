@@ -1163,3 +1163,164 @@ begin
 end;
 $$;
 grant execute on function admin_summarize_assessment_results(uuid) to anon, authenticated;
+
+-- ── 수행평가 성적(정확도10 + 자세5 + 성찰5 = 20점, 학생당 1행 upsert) ──────
+
+create table if not exists archery_grades (
+  student_id uuid primary key references students(id) on delete cascade,
+  class_id uuid not null references classes(id) on delete cascade,
+  class_name text,
+  student_name text,
+  student_number text,
+  hits int not null default 0 check (hits between 0 and 8),
+  acc_absent boolean not null default false,
+  stance boolean not null default false,
+  draw boolean not null default false,
+  anchor boolean not null default false,
+  pos_absent boolean not null default false,
+  sincerity int not null default 0 check (sincerity in (0, 1, 2)),
+  technique int not null default 0 check (technique in (0, 1, 2)),
+  lifelink int not null default 0 check (lifelink in (0, 1, 2)),
+  ref_absent boolean not null default false,
+  accuracy_score int not null default 0,
+  posture_score int not null default 0,
+  reflection_score int not null default 0,
+  total_score int not null default 0,
+  updated_at timestamptz not null default now()
+);
+create index if not exists idx_archery_grades_class on archery_grades(class_id, student_number);
+
+alter table archery_grades enable row level security;
+-- 직접 select/insert/update/delete는 막고 전부 아래 security definer 함수로만 접근
+
+-- 환산 규칙(SPEC.md)을 그대로 구현. 클라이언트(archeryScore.js)의 실시간 미리보기와
+-- 똑같은 계산을 서버에서도 하도록 해서, 저장되는 점수는 항상 서버가 계산한 값만 쓴다
+-- (클라이언트가 점수 필드를 직접 조작해서 보낼 수 없게).
+create or replace function admin_upsert_archery_grade(
+  p_student_id uuid,
+  p_hits int,
+  p_acc_absent boolean,
+  p_stance boolean,
+  p_draw boolean,
+  p_anchor boolean,
+  p_pos_absent boolean,
+  p_sincerity int,
+  p_technique int,
+  p_lifelink int,
+  p_ref_absent boolean
+)
+returns archery_grades
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_student students%rowtype;
+  v_accuracy int;
+  v_posture int;
+  v_reflection int;
+  v_g int;
+  v_s int;
+  v_row archery_grades%rowtype;
+begin
+  perform assert_student_owner(p_student_id);
+  select * into v_student from students where students.id = p_student_id;
+
+  if p_acc_absent then
+    v_accuracy := 4;
+  elsif p_hits >= 6 then
+    v_accuracy := 10;
+  elsif p_hits = 5 then
+    v_accuracy := 9;
+  elsif p_hits = 4 then
+    v_accuracy := 8;
+  elsif p_hits = 3 then
+    v_accuracy := 7;
+  elsif p_hits = 2 then
+    v_accuracy := 6;
+  else
+    v_accuracy := 5;
+  end if;
+
+  if p_pos_absent then
+    v_posture := 2;
+  else
+    v_g := (case when p_stance then 1 else 0 end) + (case when p_draw then 1 else 0 end) + (case when p_anchor then 1 else 0 end);
+    if v_g = 3 then
+      v_posture := 5;
+    elsif v_g = 2 then
+      v_posture := 4;
+    else
+      v_posture := 3;
+    end if;
+  end if;
+
+  if p_ref_absent then
+    v_reflection := 2;
+  else
+    v_s := coalesce(p_sincerity, 0) + coalesce(p_technique, 0) + coalesce(p_lifelink, 0);
+    if v_s >= 5 then
+      v_reflection := 5;
+    elsif v_s >= 3 then
+      v_reflection := 4;
+    elsif v_s >= 1 then
+      v_reflection := 3;
+    else
+      v_reflection := 2;
+    end if;
+  end if;
+
+  insert into archery_grades (
+    student_id, class_id, class_name, student_name, student_number,
+    hits, acc_absent, stance, draw, anchor, pos_absent,
+    sincerity, technique, lifelink, ref_absent,
+    accuracy_score, posture_score, reflection_score, total_score, updated_at
+  ) values (
+    p_student_id, v_student.class_id, (select name from classes where classes.id = v_student.class_id),
+    v_student.name, v_student.student_number,
+    p_hits, p_acc_absent, p_stance, p_draw, p_anchor, p_pos_absent,
+    coalesce(p_sincerity, 0), coalesce(p_technique, 0), coalesce(p_lifelink, 0), p_ref_absent,
+    v_accuracy, v_posture, v_reflection, v_accuracy + v_posture + v_reflection, now()
+  )
+  on conflict (student_id) do update set
+    class_id = excluded.class_id,
+    class_name = excluded.class_name,
+    student_name = excluded.student_name,
+    student_number = excluded.student_number,
+    hits = excluded.hits,
+    acc_absent = excluded.acc_absent,
+    stance = excluded.stance,
+    draw = excluded.draw,
+    anchor = excluded.anchor,
+    pos_absent = excluded.pos_absent,
+    sincerity = excluded.sincerity,
+    technique = excluded.technique,
+    lifelink = excluded.lifelink,
+    ref_absent = excluded.ref_absent,
+    accuracy_score = excluded.accuracy_score,
+    posture_score = excluded.posture_score,
+    reflection_score = excluded.reflection_score,
+    total_score = excluded.total_score,
+    updated_at = now()
+  returning * into v_row;
+  return v_row;
+end;
+$$;
+grant execute on function admin_upsert_archery_grade(uuid, int, boolean, boolean, boolean, boolean, boolean, int, int, int, boolean) to anon, authenticated;
+
+create or replace function admin_get_archery_grade(p_student_id uuid)
+returns setof archery_grades
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform assert_student_owner(p_student_id);
+  return query select * from archery_grades where archery_grades.student_id = p_student_id;
+end;
+$$;
+grant execute on function admin_get_archery_grade(uuid) to anon, authenticated;
+
+create or replace function admin_list_archery_grades(p_class_id uuid)
+returns setof archery_grades
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform assert_class_owner(p_class_id);
+  return query select * from archery_grades where archery_grades.class_id = p_class_id order by archery_grades.student_number;
+end;
+$$;
+grant execute on function admin_list_archery_grades(uuid) to anon, authenticated;
