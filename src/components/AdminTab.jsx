@@ -11,6 +11,7 @@ import AdminDayManager from './AdminDayManager';
 import AdminRecords from './AdminRecords';
 import AdminAssessment from './AdminAssessment';
 import AdminGrading from './AdminGrading';
+import StudentPreview from './StudentPreview';
 import { TargetIcon, ChevronIcon } from './icons';
 
 const SUB_TABS = [
@@ -421,6 +422,7 @@ export default function AdminTab({ onExit }) {
   const [teacher, setTeacher] = useState(() => getTeacherSession());
   const [selectedClass, setSelectedClass] = useState(null);
   const [subTab, setSubTab] = useState('records');
+  const [studentPreview, setStudentPreview] = useState(false);
   const [driveNotice] = useState(readDriveNotice);
   useEffect(() => {
     // 새로고침해도 안내가 다시 뜨지 않게 주소에서 지움
@@ -445,6 +447,10 @@ export default function AdminTab({ onExit }) {
     return <ClassPicker onSelect={setSelectedClass} onLogout={handleLogout} notice={driveNotice} />;
   }
 
+  if (studentPreview) {
+    return <StudentPreview classId={selectedClass.id} className={selectedClass.name} onClose={() => setStudentPreview(false)} />;
+  }
+
   return (
     <div className="app-shell">
       <div className="app-header">
@@ -456,6 +462,13 @@ export default function AdminTab({ onExit }) {
             onUpdated={(newCode) => setSelectedClass({ ...selectedClass, code: newCode })}
           />
           <span className="sub" style={{ marginTop: 0 }}>{teacher.username}</span>
+          <button
+            type="button"
+            onClick={() => { setStudentPreview(true); window.scrollTo(0, 0); }}
+            style={{ marginLeft: 'auto', background: 'none', border: '1px solid rgba(255,255,255,0.4)', color: '#fff', borderRadius: 8, padding: '2px 8px', fontSize: 12, cursor: 'pointer' }}
+          >
+            👁 학생 화면 미리보기
+          </button>
         </div>
       </div>
       <div className="app-main">

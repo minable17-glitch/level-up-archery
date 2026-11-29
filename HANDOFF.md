@@ -303,3 +303,7 @@ supabase/schema.sql            전체 스키마 + RPC 함수 (Supabase SQL Edito
 **운영 주의(인수인계서 7-1):** 수업에서 쓰기 시작한 뒤에는 이 RPC/함수 액션의 인자를 바꾸지 말 것 — 새로고침 안 한 폰(+PWA 캐시)이 예전 모양으로 불러서 막힌다. 바꿔야 하면 새 이름으로 추가.
 
 **설정(선생님이 할 일):** `supabase/functions/archery-drive/README.md` — SQL 실행 → 구글 OAuth 클라이언트(리디렉션 URI `https://uufwydjebpxydyjjseix.supabase.co/functions/v1/archery-drive`) → Secrets(`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) → 함수 배포 + JWT 확인 끄기 → 앱 채점 탭에서 연결.
+
+## 17. 교사용 "학생 화면 미리보기" (앱 전체)
+
+학급 화면 머리글의 **"👁 학생 화면 미리보기"** 버튼 → 학생 앱과 같은 화면(하단 탭 일차·내 기록·영상 제출)을 그 학급 기준으로 둘러본다(`StudentPreview.jsx`, "미리보기 닫기"로 복귀). §10의 일차 미리보기(`DayPreview`)를 일차 탭 안에서 그대로 재사용. 영상 제출은 `VideoSubmit preview` — 교사 계정은 학생 전용 함수(`ready`/`start_upload`)를 부를 수 없으므로 미리보기에서는 부르지 않고, 촬영·영상 고르기까지는 똑같이 해 보되 "올리기"를 누르면 서버 호출 없이 "미리보기라 실제로 올라가지 않아요"만 보여준다. 하단 탭 목록은 `App.jsx`와 `StudentPreview.jsx` 두 곳에 있으니 탭을 바꾸면 둘 다 고칠 것(순환 import를 피하려고 공유하지 않음). DB 변경 없음.

@@ -13,9 +13,12 @@ function formatWhen(iso) {
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-// 학생: 수행평가 촬영 영상을 선생님 구글 드라이브로 제출
-export default function VideoSubmit() {
-  const [ready, setReady] = useState(null); // null(확인 중) | true | false
+const PREVIEW_UPLOAD_MSG = '미리보기라 실제로 올라가지 않아요. 학생으로 로그인했을 때만 선생님 드라이브로 올라가요.';
+
+// 학생: 수행평가 촬영 영상을 선생님 구글 드라이브로 제출.
+// preview: 교사의 "학생 화면 미리보기" — 촬영·고르기까지는 똑같이 해 보되 올리기는 하지 않음.
+export default function VideoSubmit({ preview = false }) {
+  const [ready, setReady] = useState(preview ? true : null); // null(확인 중) | true | false
   const [readyError, setReadyError] = useState('');
   const [mine, setMine] = useState([]);
   const [mode, setMode] = useState(() => (canRecord() ? 'live' : 'file'));
@@ -33,16 +36,18 @@ export default function VideoSubmit() {
   }
 
   useEffect(() => {
+    if (preview) return undefined; // 교사 계정으로는 학생 전용 확인·목록을 부를 수 없음
     let cancelled = false;
     driveReady()
       .then((r) => { if (!cancelled) setReady(!!r.ready); })
       .catch((e) => { if (!cancelled) { setReady(null); setReadyError(e?.message || '선생님 드라이브 연결을 확인하지 못했어요.'); } });
     myVideoSubmissions().then((rows) => { if (!cancelled) setMine(rows); }).catch(() => { /* 목록은 못 불러와도 제출은 가능 */ });
     return () => { cancelled = true; };
-  }, []);
+  }, [preview]);
 
   // 올리는 동안 화면 꺼짐 방지 + 끝나면 내 제출 목록 새로고침
   async function submit(blob, { fileName, durationSec, onStatus, onProgress }) {
+    if (preview) throw new Error(PREVIEW_UPLOAD_MSG);
     const release = await keepAwake();
     try {
       const r = await uploadToDrive({ blob, fileName, durationSec, onStatus, onProgress });
