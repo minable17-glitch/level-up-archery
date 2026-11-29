@@ -11,6 +11,9 @@ function formatWhen(iso) {
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+// 친구 폰을 빌려 낸 영상(올린 폰 주인 ≠ 영상 주인)
+const byFriend = (v) => !!v?.submitted_by && v.submitted_by !== v.student_id;
+
 // 영상 하나 받아서 재생(속도 조절, ±5초). 다른 영상을 고르면 key 가 바뀌어 새로 만들어짐.
 function DrivePlayer({ fileId }) {
   const [state, setState] = useState('loading'); // loading | ready | error
@@ -106,7 +109,7 @@ export default function VideoReview({ videos, onDeleted }) {
           <select value={selected.id} onChange={(e) => setSelectedId(e.target.value)}>
             {list.map((v, i) => (
               <option key={v.id} value={v.id}>
-                {i === 0 ? '최신 · ' : ''}{formatWhen(v.created_at)}{v.size_bytes ? ` · ${Math.round((v.size_bytes / MB) * 10) / 10}MB` : ''}
+                {i === 0 ? '최신 · ' : ''}{formatWhen(v.created_at)}{v.size_bytes ? ` · ${Math.round((v.size_bytes / MB) * 10) / 10}MB` : ''}{byFriend(v) ? ' · 친구 폰' : ''}
               </option>
             ))}
           </select>
@@ -114,6 +117,7 @@ export default function VideoReview({ videos, onDeleted }) {
       )}
       {selected && (
         <>
+          {byFriend(selected) && <p className="muted" style={{ fontSize: 12.5, margin: '0 0 6px' }}>📱 {selected.submitted_by_name || '다른 학생'} 폰으로 낸 영상이에요.</p>}
           <DrivePlayer key={selected.id} fileId={selected.drive_file_id} />
           <button type="button" className="btn btn-outline" onClick={remove} disabled={deleting} style={{ marginTop: 10, padding: '6px 10px', fontSize: 12.5 }}>
             {deleting ? '지우는 중...' : '이 영상 지우기'}

@@ -432,6 +432,13 @@ export async function myVideoSubmissions() {
   return data || [];
 }
 
+// 우리 반 명렬표(친구 폰으로 대신 낼 때 이름 고르기) + 종류별 최근 제출 시각
+export async function myClassVideoRoster() {
+  const { data, error } = await supabase.rpc('my_class_video_roster');
+  if (error) throw error;
+  return data || [];
+}
+
 export async function adminListVideoSubmissions(classId) {
   const { data, error } = await supabase.rpc('admin_list_video_submissions', { p_class_id: classId });
   if (error) throw error;

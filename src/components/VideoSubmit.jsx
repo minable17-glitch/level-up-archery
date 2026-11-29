@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { myVideoSubmissions } from '../lib/api';
+import { adminListStudents, myClassVideoRoster, myVideoSubmissions } from '../lib/api';
 import { driveReady, FILE_READ_HELP, probeFile, uploadToDrive } from '../lib/drive';
 import { keepAwake } from '../lib/keepAwake';
 import { canRecord } from '../lib/recorder';
@@ -17,11 +17,15 @@ function formatWhen(iso) {
 const PREVIEW_UPLOAD_MSG = '미리보기라 실제로 올라가지 않아요. 학생으로 로그인했을 때만 선생님 드라이브로 올라가요.';
 
 // 학생: 수행평가 촬영 영상(자세평가 영상 / 기록 영상)을 선생님 구글 드라이브로 제출.
-// preview: 교사의 "학생 화면 미리보기" — 촬영·고르기까지는 똑같이 해 보되 올리기는 하지 않음.
-export default function VideoSubmit({ preview = false }) {
+// 친구 폰을 빌려 내는 경우가 있어서, 먼저 명렬표에서 "누구 영상인지" 이름을 누르게 한다.
+// preview: 교사의 "학생 화면 미리보기" — 촬영·고르기까지는 똑같이 해 보되 올리기는 하지 않음(previewClassId 로 명렬표).
+export default function VideoSubmit({ preview = false, previewClassId = null }) {
   const [ready, setReady] = useState(preview ? true : null); // null(확인 중) | true | false
   const [readyError, setReadyError] = useState('');
   const [mine, setMine] = useState([]);
+  const [roster, setRoster] = useState(null); // null(불러오는 중) | [] | [{ student_id, student_number, name, is_me, posture_at, record_at }]
+  const [rosterError, setRosterError] = useState(false);
+  const [whoId, setWhoId] = useState(null); // 영상 주인. 이름을 눌러야 정해짐(폰 주인 이름으로 잘못 내는 실수 방지)
   const [kind, setKind] = useState(null); // 어떤 영상을 낼지 먼저 고르게 함(잘못된 종류로 내는 실수 방지)
   const [mode, setMode] = useState(() => (canRecord() ? 'live' : 'file'));
 
@@ -35,7 +39,20 @@ export default function VideoSubmit({ preview = false }) {
 
   async function refreshMine() {
     try { setMine(await myVideoSubmissions()); } catch { /* 목록은 못 불러와도 제출은 가능 */ }
+    try { setRoster(await myClassVideoRoster()); } catch { /* 그대로 둠 */ }
   }
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = preview
+      ? (previewClassId ? adminListStudents(previewClassId) : Promise.resolve([]))
+        .then((rows) => rows.map((r, i) => ({ student_id: r.student_id, student_number: r.student_number, name: r.name, is_me: i === 0, posture_at: null, record_at: null })))
+      : myClassVideoRoster();
+    load
+      .then((rows) => { if (!cancelled) setRoster(rows); })
+      .catch(() => { if (!cancelled) { setRoster([]); setRosterError(true); } });
+    return () => { cancelled = true; };
+  }, [preview, previewClassId]);
 
   useEffect(() => {
     if (preview) return undefined; // 교사 계정으로는 학생 전용 확인·목록을 부를 수 없음
@@ -47,10 +64,18 @@ export default function VideoSubmit({ preview = false }) {
     return () => { cancelled = true; };
   }, [preview]);
 
+  function resetUpload() {
+    setFile(null); setFileProblem(''); setStatus('idle'); setMessage(''); setProgress(0);
+  }
   function chooseKind(k) {
     if (status === 'uploading') return;
     setKind(k);
-    setFile(null); setFileProblem(''); setStatus('idle'); setMessage(''); setProgress(0);
+    resetUpload();
+  }
+  function chooseWho(id) {
+    if (status === 'uploading') return;
+    setWhoId(id);
+    resetUpload();
   }
 
   // 올리는 동안 화면 꺼짐 방지 + 끝나면 내 제출 목록 새로고침
@@ -58,7 +83,7 @@ export default function VideoSubmit({ preview = false }) {
     if (preview) throw new Error(PREVIEW_UPLOAD_MSG);
     const release = await keepAwake();
     try {
-      const r = await uploadToDrive({ blob, kind, fileName, durationSec, onStatus, onProgress });
+      const r = await uploadToDrive({ blob, kind, forStudentId: who && !who.is_me ? who.student_id : null, fileName, durationSec, onStatus, onProgress });
       await refreshMine();
       return r;
     } finally { release(); }
@@ -93,9 +118,17 @@ export default function VideoSubmit({ preview = false }) {
 
   const blocked = ready === false;
   const busy = status === 'uploading';
-  const latestOf = (k) => mine.find((v) => kindOf(v) === k) || null; // mine 은 최신순
-  const chosen = kind ? kindInfo(kind) : null;
-
+  // 명렬표를 못 불러오면(예: DB 업데이트 전) 친구 고르기 없이 예전처럼 내 영상만
+  const noRoster = roster !== null && roster.length === 0;
+  const me = roster?.find((r) => r.is_me) || null;
+  const who = noRoster ? { student_id: null, is_me: true, name: '나' } : (roster?.find((r) => r.student_id === whoId) || null);
+  const forFriend = !!who && !who.is_me;
+  const latestOf = (k) => {
+    if (who && !noRoster) { const at = k === 'posture' ? who.posture_at : who.record_at; return at ? { created_at: at } : null; }
+    return mine.find((v) => kindOf(v) === k) || null; // mine 은 최신순
+  };
+  const chosen = who && kind ? kindInfo(kind) : null;
+  
   return (
     <div>
       <div className="card">
@@ -107,7 +140,19 @@ export default function VideoSubmit({ preview = false }) {
         {blocked && <div className="msg msg-error">선생님이 아직 영상 받을 준비(구글 드라이브 연결)를 하지 않았어요. 선생님께 알려 주세요.</div>}
         {readyError && <div className="msg msg-error">⚠️ {readyError}</div>}
 
-        <div style={{ fontWeight: 700, fontSize: 14, margin: '4px 0 8px' }}>어떤 영상을 내나요?</div>
+        {!noRoster && (
+          <WhoPicker roster={roster} me={me} who={who} onPick={chooseWho} disabled={busy} />
+        )}
+        {rosterError && !preview && <p className="muted" style={{ fontSize: 12.5 }}>명렬표를 불러오지 못해서 내 영상으로만 낼 수 있어요.</p>}
+
+        {forFriend && (
+          <div className="msg" style={{ background: '#fff4e0', color: '#8a5300', fontWeight: 700 }}>
+            👥 {who.student_number} {who.name} 친구 영상으로 올라가요. (이 폰 주인 이름이 아니에요)
+          </div>
+        )}
+
+        {who && <>
+        <div style={{ fontWeight: 700, fontSize: 14, margin: '4px 0 8px' }}>{forFriend ? `${who.name}의 어떤 영상을 내나요?` : '어떤 영상을 내나요?'}</div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
           {VIDEO_KINDS.map((k) => {
             const latest = latestOf(k.key);
@@ -135,6 +180,7 @@ export default function VideoSubmit({ preview = false }) {
         </div>
 
         {!chosen && <p className="muted center" style={{ fontSize: 13, margin: '4px 0' }}>위에서 낼 영상 종류를 먼저 골라 주세요.</p>}
+        </>}
 
         {chosen && (
           <>
@@ -150,7 +196,7 @@ export default function VideoSubmit({ preview = false }) {
             )}
 
             {/* 종류를 바꾸면 찍어 둔 영상이 다른 종류로 올라가지 않게 새로 시작 */}
-            {mode === 'live' && <VideoCapture key={kind} submit={submit} maxSeconds={MAX_SECONDS} disabled={blocked} />}
+            {mode === 'live' && <VideoCapture key={`${who.student_id}-${kind}`} submit={submit} maxSeconds={MAX_SECONDS} disabled={blocked} />}
 
             {mode === 'file' && (
               <div>
@@ -181,11 +227,11 @@ export default function VideoSubmit({ preview = false }) {
                     <p className="muted" style={{ fontSize: 12.5 }}>📱 끝날 때까지 <b>이 화면을 켜 둔 채로</b> 기다려 주세요. 다른 앱으로 가거나 화면이 꺼지면 올리기가 멈춰요.</p>
                   </div>
                 )}
-                {status === 'done' && <div className="msg msg-ok">✅ {chosen.label} 제출 완료! 선생님이 영상을 보고 채점해요.</div>}
+                {status === 'done' && <div className="msg msg-ok">✅ {forFriend ? `${who.name} ` : ''}{chosen.label} 제출 완료! 선생님이 영상을 보고 채점해요.</div>}
                 {status === 'error' && message && <div className="msg msg-error">⚠️ {message}</div>}
                 {status !== 'done' && (
                   <button type="button" className="btn btn-accent btn-block" onClick={uploadFile} disabled={!file || busy || blocked || !!fileProblem}>
-                    {busy ? '올리는 중...' : `${chosen.label} 올리기`}
+                    {busy ? '올리는 중...' : `${forFriend ? `${who.name} · ` : ''}${chosen.label} 올리기`}
                   </button>
                 )}
               </div>
@@ -208,6 +254,57 @@ export default function VideoSubmit({ preview = false }) {
         })}
         {mine.length > 1 && <p className="muted" style={{ fontSize: 12.5, marginBottom: 0 }}>같은 종류를 여러 번 냈으면 선생님은 보통 가장 최근 영상으로 채점해요.</p>}
       </div>
+    </div>
+  );
+}
+
+// 명렬표: 누구 영상인지 이름을 누름. 고르면 한 줄로 접힘(바꾸기 가능).
+function WhoPicker({ roster, me, who, onPick, disabled }) {
+  const [open, setOpen] = useState(false);
+  if (roster === null) return <p className="muted" style={{ fontSize: 13 }}>명렬표 불러오는 중...</p>;
+  const mark = (r) => `${r.posture_at ? '🧍' : ''}${r.record_at ? '🎯' : ''}`;
+
+  if (who && !open) {
+    return (
+      <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between', gap: 8, margin: '4px 0 12px', padding: '10px 12px', borderRadius: 14, background: 'var(--surface-alt)' }}>
+        <div style={{ fontWeight: 700, fontSize: 14.5 }}>
+          👤 {who.student_number} {who.name} {who.is_me ? <span className="muted" style={{ fontWeight: 400 }}>(나)</span> : <span style={{ color: '#8a5300' }}>(친구)</span>}
+        </div>
+        <button type="button" className="btn btn-outline" style={{ padding: '6px 12px', fontSize: 13 }} onClick={() => setOpen(true)} disabled={disabled}>바꾸기</button>
+      </div>
+    );
+  }
+
+  const pick = (id) => { onPick(id); setOpen(false); };
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <div style={{ fontWeight: 700, fontSize: 14, margin: '4px 0 8px' }}>누구 영상인가요? <span className="muted" style={{ fontWeight: 400, fontSize: 12.5 }}>친구 폰을 빌렸으면 내 이름을 눌러요</span></div>
+      {me && (
+        <button type="button" className="btn btn-primary btn-block" style={{ marginBottom: 8 }} onClick={() => pick(me.student_id)} disabled={disabled}>
+          🙋 {me.student_number} {me.name} (이 폰 주인)
+        </button>
+      )}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))', gap: 6 }}>
+        {roster.filter((r) => !r.is_me).map((r) => (
+          <button
+            key={r.student_id}
+            type="button"
+            aria-label={`${r.student_number} ${r.name}`}
+            onClick={() => pick(r.student_id)}
+            disabled={disabled}
+            style={{
+              padding: '8px 4px', borderRadius: 12, cursor: 'pointer', lineHeight: 1.3, textAlign: 'center',
+              border: `2px solid ${who?.student_id === r.student_id ? 'var(--primary)' : '#e6e3da'}`, background: '#fff', color: 'var(--text, #222)',
+            }}
+          >
+            <div className="muted" style={{ fontSize: 11.5 }}>{r.student_number}</div>
+            <div style={{ fontWeight: 700, fontSize: 14 }}>{r.name}</div>
+            <div style={{ fontSize: 11, minHeight: 14 }}>{mark(r)}</div>
+          </button>
+        ))}
+      </div>
+      <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>🧍 자세평가 영상 냄 · 🎯 기록 영상 냄 · 명렬표에 없으면 그 친구가 앱에 한 번 로그인해야 해요.</p>
+      {who && <button type="button" className="btn btn-outline btn-block" style={{ marginTop: 8 }} onClick={() => setOpen(false)}>닫기</button>}
     </div>
   );
 }

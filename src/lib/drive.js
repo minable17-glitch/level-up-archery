@@ -206,11 +206,14 @@ async function putRelay(uploadUrl, blob, onProgress, onStatus) {
   throw new Error('드라이브 업로드가 끝나지 않았어요.');
 }
 
-/** 학생 영상(kind: posture|record)을 선생님 드라이브에 올리고 제출 기록까지 남김 → { submissionId, fileId, fileName, link, size, route } */
-export async function uploadToDrive({ blob, kind, fileName, durationSec = null, onStatus, onProgress }) {
-  const meta = { kind, fileName, mimeType: blob.type || 'video/webm', size: blob.size };
+/** 학생 영상(kind: posture|record)을 선생님 드라이브에 올리고 제출 기록까지 남김 → { submissionId, fileId, fileName, link, size, route }
+ *  forStudentId: 친구 폰을 빌려 낼 때 영상 주인(같은 반 학생) id. 비우면 로그인한 나. */
+export async function uploadToDrive({ blob, kind, forStudentId = null, fileName, durationSec = null, onStatus, onProgress }) {
+  const meta = { kind, forStudentId, fileName, mimeType: blob.type || 'video/webm', size: blob.size };
   onStatus?.('드라이브에 올릴 준비 중...');
   let start = await callDrive('start_upload', { ...meta, origin: window.location.origin });
+  // 함수가 예전 버전이면 forStudentId 를 모르고 폰 주인 이름으로 올려 버림 → 시작 전에 멈춤
+  if (forStudentId && !start.studentName) throw new Error('친구 영상 대신 내기가 아직 준비되지 않았어요(선생님이 서버 업데이트 중). 친구 폰으로 내 주세요.');
   let file, route = 'direct';
   try {
     onStatus?.('선생님 드라이브로 올리는 중...');

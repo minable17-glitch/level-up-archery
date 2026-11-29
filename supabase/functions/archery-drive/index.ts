@@ -104,6 +104,18 @@ async function requireStudent(req: Request): Promise<Student> {
   return c.student;
 }
 
+// 친구 폰을 빌려 내는 경우: 영상 주인(명렬표에서 고른 학생)은 폰 주인과 같은 학급이어야 한다.
+async function classmate(me: Student, studentId: unknown): Promise<Student> {
+  const id = String(studentId ?? '');
+  if (!id || id === me.id) return me;
+  if (!UUID.test(id)) throw new HttpError(400, '학생 정보가 올바르지 않아요.');
+  const st = await firstRow<{ id: string; class_id: string; student_number: string; name: string }>(
+    `students?id=eq.${id}&select=id,class_id,student_number,name&limit=1`,
+  );
+  if (!st || st.class_id !== me.classId) throw new HttpError(403, '우리 반 친구 영상만 대신 낼 수 있어요.');
+  return { ...me, id: st.id, number: st.student_number, name: st.name };
+}
+
 // ── 구글 열쇠 (선생님마다 따로) ──
 const tokenCache = new Map<string, { token: string; exp: number }>();
 
@@ -173,7 +185,8 @@ async function studentReady(st: Student) {
 
 // 폴더: 양궁 수행평가 영상 › 학급 › 자세평가 영상|기록 영상 › 날짜, 파일 이름: 학번_이름_자세|기록_시각.webm
 // 이름·학급은 클라이언트가 보낸 값이 아니라 DB에서 찾은 값을 쓴다.
-async function startUpload(st: Student, body: Record<string, unknown>) {
+async function startUpload(me: Student, body: Record<string, unknown>) {
+  const st = await classmate(me, body.forStudentId);
   const teacherId = st.teacherId;
   const kind = kindOf(body.kind);
   const now = kstNow();
@@ -196,14 +209,15 @@ async function startUpload(st: Student, body: Record<string, unknown>) {
     method: 'POST', headers,
     body: JSON.stringify({
       name, parents: [folder], mimeType: mime,
-      description: `${st.className} ${st.number} ${st.name} ${KINDS[kind].folder} ${date}`,
-      appProperties: { student_id: st.id, kind }, // finish_upload 에서 주인·종류 확인용(클라이언트가 나중에 바꿔 보낼 수 없게)
+      description: `${st.className} ${st.number} ${st.name} ${KINDS[kind].folder} ${date}${st.id !== me.id ? ` (${me.number} ${me.name} 폰으로 냄)` : ''}`,
+      // finish_upload 에서 주인·종류·올린 폰 확인용(클라이언트가 나중에 바꿔 보낼 수 없게)
+      appProperties: { student_id: st.id, kind, uploaded_by: me.id },
     }),
   });
   if (!r.ok) throw new HttpError(502, '드라이브 업로드 준비 실패: ' + (await r.text()).slice(0, 200));
   const uploadUrl = r.headers.get('location');
   if (!uploadUrl) throw new HttpError(502, '드라이브가 업로드 주소를 주지 않았어요.');
-  return { uploadUrl, fileName: name };
+  return { uploadUrl, fileName: name, studentName: st.name };
 }
 
 // 예비 경로: 브라우저가 드라이브에 바로 못 보낼 때 조각을 받아 대신 보냄
@@ -220,12 +234,17 @@ async function relayChunk(req: Request, url: URL) {
 }
 
 // 올라간 파일을 확인하고 제출 기록을 남긴다(같은 파일을 두 번 보내도 기록은 하나).
-async function finishUpload(st: Student, body: Record<string, unknown>) {
+async function finishUpload(me: Student, body: Record<string, unknown>) {
   const id = String(body.fileId ?? '');
   if (!/^[\w-]{10,}$/.test(id)) throw new HttpError(400, '파일 ID 가 올바르지 않아요.');
-  const f = await (await gapi(st.teacherId, `/drive/v3/files/${id}?fields=id,name,size,mimeType,webViewLink,trashed,appProperties`)).json();
+  const f = await (await gapi(me.teacherId, `/drive/v3/files/${id}?fields=id,name,size,mimeType,webViewLink,trashed,appProperties`)).json();
   if (f.trashed) throw new HttpError(400, '파일이 휴지통에 있어요.');
-  if (f.appProperties?.student_id !== st.id) throw new HttpError(403, '내가 올린 파일이 아니에요.');
+  // 내 영상이거나, 이 폰으로 업로드를 시작한 친구 영상일 때만 기록(예전 파일엔 uploaded_by 가 없음 → 주인만)
+  const owner = f.appProperties?.student_id;
+  const uploadedBy = f.appProperties?.uploaded_by ?? owner;
+  if (owner !== me.id && uploadedBy !== me.id) throw new HttpError(403, '내가 올린 파일이 아니에요.');
+  const st = await classmate(me, owner);
+  const by = uploadedBy === me.id ? me : await classmate(me, uploadedBy).catch(() => me); // 실제로 올린 폰 주인
   const dur = Number(body.durationSec);
   const rows = await (await db('video_submissions?on_conflict=drive_file_id', {
     method: 'POST',
@@ -233,11 +252,12 @@ async function finishUpload(st: Student, body: Record<string, unknown>) {
     body: JSON.stringify({
       student_id: st.id, class_id: st.classId, class_name: st.className, student_number: st.number, student_name: st.name,
       kind: kindOf(f.appProperties?.kind),
+      submitted_by: by.id, submitted_by_name: `${by.number} ${by.name}`,
       drive_file_id: f.id, drive_link: f.webViewLink || null, file_name: f.name, size_bytes: Number(f.size) || null,
       mime_type: f.mimeType || null, duration_sec: Number.isFinite(dur) && dur > 0 && dur < 36000 ? Math.round(dur) : null,
     }),
   })).json();
-  return { submissionId: rows[0]?.id ?? null, kind: rows[0]?.kind ?? kindOf(f.appProperties?.kind), fileId: f.id, fileName: f.name, size: Number(f.size) || null, link: f.webViewLink || null };
+  return { submissionId: rows[0]?.id ?? null, studentName: st.name, kind: rows[0]?.kind ?? kindOf(f.appProperties?.kind), fileId: f.id, fileName: f.name, size: Number(f.size) || null, link: f.webViewLink || null };
 }
 
 // ── 선생님 동작 ──

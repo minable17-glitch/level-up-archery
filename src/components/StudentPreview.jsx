@@ -45,7 +45,7 @@ export default function StudentPreview({ classId, className, onClose }) {
         {activeTab === 'days' && !selectedDay && <DayList classId={classId} onSelectDay={setSelectedDay} />}
         {activeTab === 'days' && selectedDay && <DayPreview day={selectedDay} onBack={() => setSelectedDay(null)} />}
         {activeTab === 'records' && <MyRecordsTab classId={classId} />}
-        {activeTab === 'video' && <VideoSubmit preview />}
+        {activeTab === 'video' && <VideoSubmit preview previewClassId={classId} />}
       </div>
       <div className="bottom-nav">
         {TABS.map((t) => (

@@ -1419,3 +1419,21 @@ begin
 end;
 $$;
 grant execute on function admin_delete_video_submission(uuid) to anon, authenticated;
+
+-- ── 친구 폰으로 영상 내기 (명렬표에서 이름 골라 대신 제출) ──────────────
+-- 누가(어느 학생 폰으로) 냈는지 남긴다. 기록은 여전히 엣지 함수만 넣고, 같은 반 친구만 고를 수 있다.
+alter table video_submissions add column if not exists submitted_by uuid references students(id) on delete set null;
+alter table video_submissions add column if not exists submitted_by_name text;
+
+-- 우리 반 명렬표 + 종류별 가장 최근 제출 시각(영상 내용·링크는 안 보여 줌)
+create or replace function my_class_video_roster()
+returns table(student_id uuid, student_number text, name text, is_me boolean, posture_at timestamptz, record_at timestamptz)
+language sql security definer set search_path = public, extensions as $$
+  with me as (select s.id, s.class_id from students s where s.auth_user_id = auth.uid() limit 1)
+  select s.id, s.student_number, s.name, s.id = me.id,
+    (select max(v.created_at) from video_submissions v where v.student_id = s.id and v.kind = 'posture'),
+    (select max(v.created_at) from video_submissions v where v.student_id = s.id and v.kind = 'record')
+  from students s join me on s.class_id = me.class_id
+  order by s.student_number, s.name;
+$$;
+grant execute on function my_class_video_roster() to anon, authenticated;
