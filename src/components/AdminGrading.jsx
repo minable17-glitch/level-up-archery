@@ -5,11 +5,20 @@ import {
 } from '../lib/api';
 import { scoreAccuracy, scorePosture, scoreReflection, buildGradesCsv } from '../lib/archeryScore';
 
+const SHOT_COUNT = 8;
+const NO_SHOTS = Array(SHOT_COUNT).fill(false);
+
 const DEFAULT_GRADE = {
-  hits: 0, accAbsent: false,
+  hits: 0, shots: NO_SHOTS, accAbsent: false,
   stance: false, draw: false, anchor: false, posAbsent: false,
   sincerity: 0, technique: 0, lifelink: 0, refAbsent: false,
 };
+
+// 발별 기록이 없던 예전 저장값은 명중 발수만큼 앞에서부터 명중으로 채워 보여준다.
+function shotsFromRow(row) {
+  if (Array.isArray(row.shots) && row.shots.length === SHOT_COUNT) return row.shots.map(Boolean);
+  return NO_SHOTS.map((_, i) => i < row.hits);
+}
 
 const REFLECTION_LEVELS = [
   { value: 0, label: '미흡' },
@@ -20,7 +29,7 @@ const REFLECTION_LEVELS = [
 function toGradeState(row) {
   if (!row) return { ...DEFAULT_GRADE };
   return {
-    hits: row.hits, accAbsent: row.acc_absent,
+    hits: row.hits, shots: shotsFromRow(row), accAbsent: row.acc_absent,
     stance: row.stance, draw: row.draw, anchor: row.anchor, posAbsent: row.pos_absent,
     sincerity: row.sincerity, technique: row.technique, lifelink: row.lifelink, refAbsent: row.ref_absent,
   };
@@ -52,6 +61,11 @@ function GradingForm({ student, initialGrade, onSaved, onBack }) {
   function set(patch) {
     setSaved(false);
     setG((cur) => ({ ...cur, ...patch }));
+  }
+
+  function toggleShot(i) {
+    const shots = g.shots.map((hit, idx) => (idx === i ? !hit : hit));
+    set({ shots, hits: shots.filter(Boolean).length });
   }
 
   const accuracy = scoreAccuracy(g.hits, g.accAbsent);
@@ -89,12 +103,31 @@ function GradingForm({ student, initialGrade, onSaved, onBack }) {
           자율적 미참여 (기본점수 4점)
         </label>
         {!g.accAbsent && (
-          <div className="row center" style={{ alignItems: 'center', gap: 10, marginTop: 8 }}>
-            <span>명중 발수</span>
-            <button className="btn btn-outline" type="button" onClick={() => set({ hits: Math.max(0, g.hits - 1) })}>−</button>
-            <b style={{ fontSize: 18, minWidth: 24, textAlign: 'center' }}>{g.hits}</b>
-            <button className="btn btn-outline" type="button" onClick={() => set({ hits: Math.min(8, g.hits + 1) })}>+</button>
-            <span className="muted">/ 8발</span>
+          <div style={{ marginTop: 8 }}>
+            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <span>누를 때마다 명중 ↔ 불발</span>
+              <b>명중 {g.hits} / {SHOT_COUNT}발</b>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+              {g.shots.map((hit, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  aria-pressed={hit}
+                  aria-label={`${i + 1}번 ${hit ? '명중' : '불발'}`}
+                  onClick={() => toggleShot(i)}
+                  style={{
+                    padding: '10px 0', borderRadius: 12, cursor: 'pointer', lineHeight: 1.3,
+                    border: `2px solid ${hit ? '#2f7a4f' : '#d9d6cc'}`,
+                    background: hit ? '#e5f3ec' : '#f4f2ec',
+                    color: hit ? '#2f7a4f' : '#8a8f87',
+                  }}
+                >
+                  <div style={{ fontSize: 12 }}>{i + 1}번</div>
+                  <div style={{ fontWeight: 700, fontSize: 15 }}>{hit ? '명중' : '불발'}</div>
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </div>
@@ -196,16 +229,16 @@ export default function AdminGrading({ classId }) {
       setInitialGrade(toGradeState(existing));
       return;
     }
-    // 아직 채점 안 한 학생이면, 카메라 자동판정(수행평가 탭)에서 이미 기록된
-    // 성공 발수가 있다면 명중 발수 기본값으로 가져와서 입력을 줄여준다(없으면 0).
-    let hits = 0;
+    // 아직 채점 안 한 학생이면, 카메라 자동판정(수행평가 탭)에 기록된 첫 8발의
+    // 명중/불발을 순서대로 미리 채워준다(없으면 전부 불발로 시작).
+    let shots = NO_SHOTS;
     try {
-      const auto = await adminListAssessmentResults(student.student_id);
-      hits = Math.min(8, auto.filter((r) => r.passed).length);
+      const auto = await adminListAssessmentResults(student.student_id); // 오래된 순
+      shots = NO_SHOTS.map((_, i) => !!auto[i]?.passed);
     } catch {
-      // 자동판정 기록을 못 가져와도 0으로 시작하면 되니 조용히 무시
+      // 자동판정 기록을 못 가져와도 전부 불발로 시작하면 되니 조용히 무시
     }
-    setInitialGrade({ ...DEFAULT_GRADE, hits });
+    setInitialGrade({ ...DEFAULT_GRADE, shots, hits: shots.filter(Boolean).length });
   }
 
   function handleSaved(studentId, g) {
@@ -216,7 +249,7 @@ export default function AdminGrading({ classId }) {
       ...prev,
       [studentId]: {
         ...prev[studentId], student_id: studentId,
-        hits: g.hits, acc_absent: g.accAbsent, stance: g.stance, draw: g.draw, anchor: g.anchor, pos_absent: g.posAbsent,
+        hits: g.hits, shots: g.shots, acc_absent: g.accAbsent, stance: g.stance, draw: g.draw, anchor: g.anchor, pos_absent: g.posAbsent,
         sincerity: g.sincerity, technique: g.technique, lifelink: g.lifelink, ref_absent: g.refAbsent,
         accuracy_score: accuracy, posture_score: posture, reflection_score: reflection, total_score: accuracy + posture + reflection,
       },

@@ -40,17 +40,18 @@ export function scoreTotal(grade) {
 }
 
 // 반 전체 성적 목록을 학교 제출용 CSV로 만든다. rows는
-// { studentNumber, studentName, hits, accAbsent, stance, draw, anchor, posAbsent,
+// { studentNumber, studentName, hits, shots(boolean[8]), accAbsent, stance, draw, anchor, posAbsent,
 //   sincerity, technique, lifelink, refAbsent, accuracy, posture, reflection, total } 형태.
 export function buildGradesCsv(rows) {
   const header = [
-    '학번', '이름', '명중발수', '정확도_미참여', '스탠스', '드로우', '앵커', '자세_미참여',
+    '학번', '이름', '명중발수', '발별(1~8번)', '정확도_미참여', '스탠스', '드로우', '앵커', '자세_미참여',
     '성실한기록', '심리조절기법', '삶과연계', '성찰_미참여', '정확도점수', '자세점수', '성찰점수', '총점',
   ];
   const lines = [header.join(',')];
   for (const r of rows) {
     lines.push([
-      r.studentNumber, r.studentName, r.hits, r.accAbsent ? '1' : '0',
+      r.studentNumber, r.studentName, r.hits,
+      (r.shots || []).map((hit) => (hit ? 'O' : 'X')).join(''), r.accAbsent ? '1' : '0',
       r.stance ? '1' : '0', r.draw ? '1' : '0', r.anchor ? '1' : '0', r.posAbsent ? '1' : '0',
       r.sincerity, r.technique, r.lifelink, r.refAbsent ? '1' : '0',
       r.accuracy, r.posture, r.reflection, r.total,

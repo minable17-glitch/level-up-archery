@@ -282,3 +282,5 @@ supabase/schema.sql            전체 스키마 + RPC 함수 (Supabase SQL Edito
 - 테스트: 학생 선택 → 자동판정 기록 기반 발수 프리필 → 체크박스/선택지 조작 시 점수 실시간 반영(정확도/자세/성찰/총점 모두) → 저장 RPC 호출 및 저장 완료 메시지 → 명단 화면에 저장된 점수 반영 → CSV 다운로드까지 Playwright로 전부 모킹된 Supabase RPC로 확인했다.
 
 **DB 변경 있음 — 아래 SQL을 Supabase SQL Editor(https://supabase.com/dashboard/project/uufwydjebpxydyjjseix/sql/new)에서 실행해주세요.** (`archery_grades` 테이블 + `admin_upsert_archery_grade`/`admin_get_archery_grade`/`admin_list_archery_grades` 함수 3개 — schema.sql 맨 아래 §15 해당 부분 참고)
+
+**(추가) 정확도를 발별 명중/불발로 입력.** 사용자 요청("1번 명중, 2번 불발 이렇게"). −/+ 스테퍼 대신 1~8번 버튼을 누를 때마다 명중↔불발이 바뀌고, 명중 개수가 곧 명중 발수가 된다. 어느 화살이 맞았는지를 다시 열어도 그대로 보이게 `archery_grades.shots boolean[]` 컬럼을 추가해 발별 결과를 저장한다 — `admin_upsert_archery_grade`에 `p_shots`를 추가했고, 값이 오면 **서버가 직접 명중 개수를 세서** 점수를 계산한다(클라이언트가 보낸 p_hits는 무시). 함수 인자가 바뀌어서 예전 시그니처는 `drop function`으로 지운 뒤 다시 만든다(안 지우면 오버로드가 두 개 생겨 RPC 호출이 모호해짐). 아직 채점 안 한 학생은 카메라 자동판정의 첫 8발을 **순서대로** 프리필한다. CSV에도 `발별(1~8번)` 열(예: `OOXOOXOO`)을 추가했다. 예전에 발별 기록 없이 저장된 학생은 앞에서부터 명중 발수만큼 명중으로 보여준다.

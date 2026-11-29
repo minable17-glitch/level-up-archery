@@ -403,6 +403,7 @@ export async function adminUpsertArcheryGrade(studentId, g) {
   const { data, error } = await supabase.rpc('admin_upsert_archery_grade', {
     p_student_id: studentId,
     p_hits: g.hits,
+    p_shots: g.shots,
     p_acc_absent: g.accAbsent,
     p_stance: g.stance,
     p_draw: g.draw,

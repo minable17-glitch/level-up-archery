@@ -1173,6 +1173,7 @@ create table if not exists archery_grades (
   student_name text,
   student_number text,
   hits int not null default 0 check (hits between 0 and 8),
+  shots boolean[], -- 1~8번 화살의 명중(true)/불발(false). hits는 여기서 센 값
   acc_absent boolean not null default false,
   stance boolean not null default false,
   draw boolean not null default false,
@@ -1189,6 +1190,7 @@ create table if not exists archery_grades (
   updated_at timestamptz not null default now()
 );
 create index if not exists idx_archery_grades_class on archery_grades(class_id, student_number);
+alter table archery_grades add column if not exists shots boolean[];
 
 alter table archery_grades enable row level security;
 -- 직접 select/insert/update/delete는 막고 전부 아래 security definer 함수로만 접근
@@ -1196,6 +1198,8 @@ alter table archery_grades enable row level security;
 -- 환산 규칙(SPEC.md)을 그대로 구현. 클라이언트(archeryScore.js)의 실시간 미리보기와
 -- 똑같은 계산을 서버에서도 하도록 해서, 저장되는 점수는 항상 서버가 계산한 값만 쓴다
 -- (클라이언트가 점수 필드를 직접 조작해서 보낼 수 없게).
+-- p_shots(발별 명중/불발)가 오면 명중 발수는 서버가 거기서 직접 센다.
+drop function if exists admin_upsert_archery_grade(uuid, int, boolean, boolean, boolean, boolean, boolean, int, int, int, boolean);
 create or replace function admin_upsert_archery_grade(
   p_student_id uuid,
   p_hits int,
@@ -1207,12 +1211,14 @@ create or replace function admin_upsert_archery_grade(
   p_sincerity int,
   p_technique int,
   p_lifelink int,
-  p_ref_absent boolean
+  p_ref_absent boolean,
+  p_shots boolean[] default null
 )
 returns archery_grades
 language plpgsql security definer set search_path = public, extensions as $$
 declare
   v_student students%rowtype;
+  v_hits int := p_hits;
   v_accuracy int;
   v_posture int;
   v_reflection int;
@@ -1223,17 +1229,24 @@ begin
   perform assert_student_owner(p_student_id);
   select * into v_student from students where students.id = p_student_id;
 
+  if p_shots is not null then
+    if coalesce(array_length(p_shots, 1), 0) <> 8 then
+      raise exception '발별 기록은 8발이어야 해요';
+    end if;
+    select count(*) filter (where s) into v_hits from unnest(p_shots) as s;
+  end if;
+
   if p_acc_absent then
     v_accuracy := 4;
-  elsif p_hits >= 6 then
+  elsif v_hits >= 6 then
     v_accuracy := 10;
-  elsif p_hits = 5 then
+  elsif v_hits = 5 then
     v_accuracy := 9;
-  elsif p_hits = 4 then
+  elsif v_hits = 4 then
     v_accuracy := 8;
-  elsif p_hits = 3 then
+  elsif v_hits = 3 then
     v_accuracy := 7;
-  elsif p_hits = 2 then
+  elsif v_hits = 2 then
     v_accuracy := 6;
   else
     v_accuracy := 5;
@@ -1269,13 +1282,13 @@ begin
 
   insert into archery_grades (
     student_id, class_id, class_name, student_name, student_number,
-    hits, acc_absent, stance, draw, anchor, pos_absent,
+    hits, shots, acc_absent, stance, draw, anchor, pos_absent,
     sincerity, technique, lifelink, ref_absent,
     accuracy_score, posture_score, reflection_score, total_score, updated_at
   ) values (
     p_student_id, v_student.class_id, (select name from classes where classes.id = v_student.class_id),
     v_student.name, v_student.student_number,
-    p_hits, p_acc_absent, p_stance, p_draw, p_anchor, p_pos_absent,
+    v_hits, p_shots, p_acc_absent, p_stance, p_draw, p_anchor, p_pos_absent,
     coalesce(p_sincerity, 0), coalesce(p_technique, 0), coalesce(p_lifelink, 0), p_ref_absent,
     v_accuracy, v_posture, v_reflection, v_accuracy + v_posture + v_reflection, now()
   )
@@ -1285,6 +1298,7 @@ begin
     student_name = excluded.student_name,
     student_number = excluded.student_number,
     hits = excluded.hits,
+    shots = excluded.shots,
     acc_absent = excluded.acc_absent,
     stance = excluded.stance,
     draw = excluded.draw,
@@ -1303,7 +1317,7 @@ begin
   return v_row;
 end;
 $$;
-grant execute on function admin_upsert_archery_grade(uuid, int, boolean, boolean, boolean, boolean, boolean, int, int, int, boolean) to anon, authenticated;
+grant execute on function admin_upsert_archery_grade(uuid, int, boolean, boolean, boolean, boolean, boolean, int, int, int, boolean, boolean[]) to anon, authenticated;
 
 create or replace function admin_get_archery_grade(p_student_id uuid)
 returns setof archery_grades
