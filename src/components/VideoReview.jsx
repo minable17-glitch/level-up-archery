@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { adminDeleteVideoSubmission } from '../lib/api';
 import { fetchDriveVideo, trashDriveFile } from '../lib/drive';
+import { VIDEO_KINDS, kindInfo, kindOf } from '../lib/videoKinds';
 
 const MB = 1024 * 1024;
 const SPEEDS = [0.5, 1, 1.5, 2];
@@ -62,11 +63,14 @@ function DrivePlayer({ fileId }) {
   );
 }
 
-// 선생님 채점 화면 위쪽: 학생이 낸 영상 보기·지우기. videos 는 최신순.
+// 선생님 채점 화면 위쪽: 학생이 낸 영상 보기·지우기(자세평가 영상 / 기록 영상 따로). videos 는 최신순.
 export default function VideoReview({ videos, onDeleted }) {
-  const [selectedId, setSelectedId] = useState(videos[0]?.id ?? null);
+  // 채점 순서(① 정확도 → ② 자세)에 맞춰 기록 영상부터, 없으면 자세평가 영상부터
+  const [kind, setKind] = useState(() => (videos.some((v) => kindOf(v) === 'record') ? 'record' : 'posture'));
+  const [selectedId, setSelectedId] = useState(null);
   const [deleting, setDeleting] = useState(false);
-  const selected = videos.find((v) => v.id === selectedId) || videos[0] || null;
+  const list = videos.filter((v) => kindOf(v) === kind);
+  const selected = list.find((v) => v.id === selectedId) || list[0] || null;
 
   async function remove() {
     if (!selected) return;
@@ -83,18 +87,24 @@ export default function VideoReview({ videos, onDeleted }) {
     } finally { setDeleting(false); }
   }
 
-  if (!selected) return null;
-
   return (
     <div className="card">
       <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
         <h2 style={{ margin: 0 }}>🎥 제출 영상</h2>
-        {selected.drive_link && <a href={selected.drive_link} target="_blank" rel="noreferrer" className="muted" style={{ fontSize: 12.5 }}>드라이브에서 보기</a>}
+        {selected?.drive_link && <a href={selected.drive_link} target="_blank" rel="noreferrer" className="muted" style={{ fontSize: 12.5 }}>드라이브에서 보기</a>}
       </div>
-      {videos.length > 1 && (
+      <div className="pill-row">
+        {VIDEO_KINDS.map((k) => (
+          <button key={k.key} type="button" className={`pill ${kind === k.key ? 'active' : ''}`} onClick={() => { setKind(k.key); setSelectedId(null); }}>
+            {k.icon} {k.label} ({videos.filter((v) => kindOf(v) === k.key).length})
+          </button>
+        ))}
+      </div>
+      {!selected && <p className="muted" style={{ margin: '4px 0' }}>이 학생은 아직 {kindInfo(kind).label}을 내지 않았어요.</p>}
+      {selected && list.length > 1 && (
         <div className="field" style={{ marginBottom: 8 }}>
           <select value={selected.id} onChange={(e) => setSelectedId(e.target.value)}>
-            {videos.map((v, i) => (
+            {list.map((v, i) => (
               <option key={v.id} value={v.id}>
                 {i === 0 ? '최신 · ' : ''}{formatWhen(v.created_at)}{v.size_bytes ? ` · ${Math.round((v.size_bytes / MB) * 10) / 10}MB` : ''}
               </option>
@@ -102,10 +112,14 @@ export default function VideoReview({ videos, onDeleted }) {
           </select>
         </div>
       )}
-      <DrivePlayer key={selected.id} fileId={selected.drive_file_id} />
-      <button type="button" className="btn btn-outline" onClick={remove} disabled={deleting} style={{ marginTop: 10, padding: '6px 10px', fontSize: 12.5 }}>
-        {deleting ? '지우는 중...' : '이 영상 지우기'}
-      </button>
+      {selected && (
+        <>
+          <DrivePlayer key={selected.id} fileId={selected.drive_file_id} />
+          <button type="button" className="btn btn-outline" onClick={remove} disabled={deleting} style={{ marginTop: 10, padding: '6px 10px', fontSize: 12.5 }}>
+            {deleting ? '지우는 중...' : '이 영상 지우기'}
+          </button>
+        </>
+      )}
     </div>
   );
 }

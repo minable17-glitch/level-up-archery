@@ -1376,11 +1376,15 @@ create table if not exists video_submissions (
 create index if not exists idx_video_submissions_class on video_submissions(class_id, created_at desc);
 create index if not exists idx_video_submissions_student on video_submissions(student_id, created_at desc);
 alter table video_submissions enable row level security;
+-- 영상 종류: posture(자세평가 영상) | record(기록 영상). 종류를 나누기 전에 낸 영상은 record 로 둔다.
+alter table video_submissions add column if not exists kind text not null default 'record' check (kind in ('posture', 'record'));
 
+-- 돌려주는 칸(kind)이 늘어서 create or replace 로는 못 바꿈 → 지우고 다시 만든다(인자는 그대로라 예전 화면도 그대로 동작).
+drop function if exists my_video_submissions();
 create or replace function my_video_submissions()
-returns table(id uuid, file_name text, size_bytes bigint, duration_sec int, created_at timestamptz)
+returns table(id uuid, kind text, file_name text, size_bytes bigint, duration_sec int, created_at timestamptz)
 language sql security definer set search_path = public, extensions as $$
-  select v.id, v.file_name, v.size_bytes, v.duration_sec, v.created_at
+  select v.id, v.kind, v.file_name, v.size_bytes, v.duration_sec, v.created_at
   from video_submissions v
   join students s on s.id = v.student_id
   where s.auth_user_id = auth.uid()

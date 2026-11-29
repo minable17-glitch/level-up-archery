@@ -3,6 +3,7 @@ import {
   adminListStudents, adminListArcheryGrades, adminUpsertArcheryGrade,
   adminListAssessmentResults, adminListVideoSubmissions,
 } from '../lib/api';
+import { VIDEO_KINDS, kindOf } from '../lib/videoKinds';
 import DriveConnect from './DriveConnect';
 import VideoReview from './VideoReview';
 import { scoreAccuracy, scorePosture, scoreReflection, buildGradesCsv } from '../lib/archeryScore';
@@ -343,12 +344,13 @@ export default function AdminGrading({ classId }) {
               <tbody>
                 {students.map((s) => {
                   const grade = gradesByStudent[s.student_id];
-                  const nVideos = videosByStudent[s.student_id]?.length || 0;
+                  const theirs = videosByStudent[s.student_id] || [];
+                  const kindsIn = VIDEO_KINDS.filter((k) => theirs.some((v) => kindOf(v) === k.key)).map((k) => k.icon).join('');
                   return (
                     <tr key={s.student_id} onClick={() => openStudent(s)} style={{ cursor: 'pointer' }}>
                       <td>{s.student_number}</td>
                       <td style={{ textDecoration: 'underline' }}>{s.name}</td>
-                      <td>{nVideos ? `🎥${nVideos > 1 ? ` ${nVideos}` : ''}` : '-'}</td>
+                      <td title="🧍 자세평가 영상 · 🎯 기록 영상">{kindsIn || '-'}</td>
                       <td>{grade ? grade.accuracy_score : '-'}</td>
                       <td>{grade ? grade.posture_score : '-'}</td>
                       <td>{grade ? grade.reflection_score : '-'}</td>

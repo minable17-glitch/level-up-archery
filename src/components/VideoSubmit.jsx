@@ -3,6 +3,7 @@ import { myVideoSubmissions } from '../lib/api';
 import { driveReady, FILE_READ_HELP, probeFile, uploadToDrive } from '../lib/drive';
 import { keepAwake } from '../lib/keepAwake';
 import { canRecord } from '../lib/recorder';
+import { VIDEO_KINDS, kindInfo, kindOf } from '../lib/videoKinds';
 import VideoCapture from './VideoCapture';
 
 const MB = 1024 * 1024;
@@ -15,12 +16,13 @@ function formatWhen(iso) {
 
 const PREVIEW_UPLOAD_MSG = '미리보기라 실제로 올라가지 않아요. 학생으로 로그인했을 때만 선생님 드라이브로 올라가요.';
 
-// 학생: 수행평가 촬영 영상을 선생님 구글 드라이브로 제출.
+// 학생: 수행평가 촬영 영상(자세평가 영상 / 기록 영상)을 선생님 구글 드라이브로 제출.
 // preview: 교사의 "학생 화면 미리보기" — 촬영·고르기까지는 똑같이 해 보되 올리기는 하지 않음.
 export default function VideoSubmit({ preview = false }) {
   const [ready, setReady] = useState(preview ? true : null); // null(확인 중) | true | false
   const [readyError, setReadyError] = useState('');
   const [mine, setMine] = useState([]);
+  const [kind, setKind] = useState(null); // 어떤 영상을 낼지 먼저 고르게 함(잘못된 종류로 내는 실수 방지)
   const [mode, setMode] = useState(() => (canRecord() ? 'live' : 'file'));
 
   // 찍어 둔 영상 올리기
@@ -45,12 +47,18 @@ export default function VideoSubmit({ preview = false }) {
     return () => { cancelled = true; };
   }, [preview]);
 
+  function chooseKind(k) {
+    if (status === 'uploading') return;
+    setKind(k);
+    setFile(null); setFileProblem(''); setStatus('idle'); setMessage(''); setProgress(0);
+  }
+
   // 올리는 동안 화면 꺼짐 방지 + 끝나면 내 제출 목록 새로고침
   async function submit(blob, { fileName, durationSec, onStatus, onProgress }) {
     if (preview) throw new Error(PREVIEW_UPLOAD_MSG);
     const release = await keepAwake();
     try {
-      const r = await uploadToDrive({ blob, fileName, durationSec, onStatus, onProgress });
+      const r = await uploadToDrive({ blob, kind, fileName, durationSec, onStatus, onProgress });
       await refreshMine();
       return r;
     } finally { release(); }
@@ -85,77 +93,120 @@ export default function VideoSubmit({ preview = false }) {
 
   const blocked = ready === false;
   const busy = status === 'uploading';
+  const latestOf = (k) => mine.find((v) => kindOf(v) === k) || null; // mine 은 최신순
+  const chosen = kind ? kindInfo(kind) : null;
 
   return (
     <div>
       <div className="card">
         <h2>📹 수행평가 영상 제출</h2>
         <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>
-          찍은 영상은 선생님 구글 드라이브로 바로 가고, 선생님만 볼 수 있어요. 활을 쏘는 내 모습이 옆에서 잘 보이게 찍어 주세요.
+          <b>자세평가 영상</b>과 <b>기록 영상</b>을 따로 내요. 찍은 영상은 선생님 구글 드라이브로 바로 가고, 선생님만 볼 수 있어요.
         </p>
         {ready === null && !readyError && <p className="muted" style={{ fontSize: 13 }}>준비 확인 중...</p>}
         {blocked && <div className="msg msg-error">선생님이 아직 영상 받을 준비(구글 드라이브 연결)를 하지 않았어요. 선생님께 알려 주세요.</div>}
         {readyError && <div className="msg msg-error">⚠️ {readyError}</div>}
 
-        {canRecord() && (
-          <div className="pill-row">
-            <button type="button" className={`pill ${mode === 'live' ? 'active' : ''}`} onClick={() => setMode('live')} disabled={busy}>📹 바로 촬영해서 제출</button>
-            <button type="button" className={`pill ${mode === 'file' ? 'active' : ''}`} onClick={() => setMode('file')} disabled={busy}>📁 찍어 둔 영상 올리기</button>
-          </div>
-        )}
+        <div style={{ fontWeight: 700, fontSize: 14, margin: '4px 0 8px' }}>어떤 영상을 내나요?</div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
+          {VIDEO_KINDS.map((k) => {
+            const latest = latestOf(k.key);
+            const on = kind === k.key;
+            return (
+              <button
+                key={k.key}
+                type="button"
+                aria-pressed={on}
+                onClick={() => chooseKind(k.key)}
+                disabled={busy}
+                style={{
+                  padding: '12px 8px', borderRadius: 14, cursor: 'pointer', textAlign: 'center', lineHeight: 1.35,
+                  border: `2px solid ${on ? 'var(--primary)' : '#d9d6cc'}`,
+                  background: on ? 'var(--primary)' : '#fff',
+                  color: on ? '#fff' : 'var(--primary)',
+                }}
+              >
+                <div style={{ fontSize: 22 }}>{k.icon}</div>
+                <div style={{ fontWeight: 700, fontSize: 14.5 }}>{k.label}</div>
+                <div style={{ fontSize: 12, opacity: 0.85 }}>{latest ? `✅ 냈어요 (${formatWhen(latest.created_at)})` : '아직 안 냈어요'}</div>
+              </button>
+            );
+          })}
+        </div>
 
-        {mode === 'live' && <VideoCapture submit={submit} maxSeconds={MAX_SECONDS} disabled={blocked} />}
+        {!chosen && <p className="muted center" style={{ fontSize: 13, margin: '4px 0' }}>위에서 낼 영상 종류를 먼저 골라 주세요.</p>}
 
-        {mode === 'file' && (
-          <div>
-            {/* capture 속성을 넣으면 안드로이드가 앨범 대신 카메라를 열어 버려서 넣지 않음 */}
-            <label className="btn btn-outline btn-block" style={{ display: 'block', textAlign: 'center' }}>
-              <input type="file" accept="video/*" onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }} disabled={busy || blocked} style={{ display: 'none' }} />
-              {file ? `📼 ${file.name} (${Math.round(file.size / MB)}MB)` : '앨범에서 영상 고르기'}
-            </label>
-            {/* 사진 선택기가 영상을 못 넘겨줄 때: 영상 아닌 형식도 받으면 폰이 '파일' 앱 선택기를 엶 */}
-            <label className="muted" style={{ display: 'block', textAlign: 'center', fontSize: 12.5, margin: '8px 0', textDecoration: 'underline', cursor: 'pointer' }}>
-              <input type="file" accept=".mp4,.mov,.m4v,.webm,.mkv,.3gp,application/octet-stream" onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }} disabled={busy || blocked} style={{ display: 'none' }} />
-              📂 파일 앱에서 고르기 (위에서 고른 영상이 안 올라갈 때)
-            </label>
-            {file && file.size > 100 * MB && (
-              <p style={{ color: 'var(--danger)', fontSize: 12.5, fontWeight: 700 }}>
-                영상이 커요({Math.round(file.size / MB)}MB). 올리는 데 몇 분 걸릴 수 있어요. 와이파이에서 올리는 게 좋아요.
-              </p>
-            )}
-            {fileProblem && <div className="msg msg-error">⚠️ {fileProblem}</div>}
+        {chosen && (
+          <>
+            <div className="msg" style={{ background: 'var(--surface-alt)', color: 'var(--primary)' }}>
+              <b>{chosen.icon} {chosen.label}</b> — {chosen.guide}
+            </div>
 
-            {busy && (
-              <div>
-                <div className="progress-bar"><div style={{ width: `${Math.round(progress * 100)}%` }} /></div>
-                <div style={{ fontSize: 13.5 }}>
-                  {message || '올리는 중'} {Math.round(progress * 100)}%
-                  {file && file.size > 30 * MB ? ` (${Math.round((progress * file.size) / MB)}/${Math.round(file.size / MB)}MB)` : ''}
-                </div>
-                <p className="muted" style={{ fontSize: 12.5 }}>📱 끝날 때까지 <b>이 화면을 켜 둔 채로</b> 기다려 주세요. 다른 앱으로 가거나 화면이 꺼지면 올리기가 멈춰요.</p>
+            {canRecord() && (
+              <div className="pill-row">
+                <button type="button" className={`pill ${mode === 'live' ? 'active' : ''}`} onClick={() => setMode('live')} disabled={busy}>📹 바로 촬영해서 제출</button>
+                <button type="button" className={`pill ${mode === 'file' ? 'active' : ''}`} onClick={() => setMode('file')} disabled={busy}>📁 찍어 둔 영상 올리기</button>
               </div>
             )}
-            {status === 'done' && <div className="msg msg-ok">✅ 제출 완료! 선생님이 영상을 보고 채점해요.</div>}
-            {status === 'error' && message && <div className="msg msg-error">⚠️ {message}</div>}
-            {status !== 'done' && (
-              <button type="button" className="btn btn-accent btn-block" onClick={uploadFile} disabled={!file || busy || blocked || !!fileProblem}>
-                {busy ? '올리는 중...' : '영상 올리기'}
-              </button>
+
+            {/* 종류를 바꾸면 찍어 둔 영상이 다른 종류로 올라가지 않게 새로 시작 */}
+            {mode === 'live' && <VideoCapture key={kind} submit={submit} maxSeconds={MAX_SECONDS} disabled={blocked} />}
+
+            {mode === 'file' && (
+              <div>
+                {/* capture 속성을 넣으면 안드로이드가 앨범 대신 카메라를 열어 버려서 넣지 않음 */}
+                <label className="btn btn-outline btn-block" style={{ display: 'block', textAlign: 'center' }}>
+                  <input type="file" accept="video/*" onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }} disabled={busy || blocked} style={{ display: 'none' }} />
+                  {file ? `📼 ${file.name} (${Math.round(file.size / MB)}MB)` : '앨범에서 영상 고르기'}
+                </label>
+                {/* 사진 선택기가 영상을 못 넘겨줄 때: 영상 아닌 형식도 받으면 폰이 '파일' 앱 선택기를 엶 */}
+                <label className="muted" style={{ display: 'block', textAlign: 'center', fontSize: 12.5, margin: '8px 0', textDecoration: 'underline', cursor: 'pointer' }}>
+                  <input type="file" accept=".mp4,.mov,.m4v,.webm,.mkv,.3gp,application/octet-stream" onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }} disabled={busy || blocked} style={{ display: 'none' }} />
+                  📂 파일 앱에서 고르기 (위에서 고른 영상이 안 올라갈 때)
+                </label>
+                {file && file.size > 100 * MB && (
+                  <p style={{ color: 'var(--danger)', fontSize: 12.5, fontWeight: 700 }}>
+                    영상이 커요({Math.round(file.size / MB)}MB). 올리는 데 몇 분 걸릴 수 있어요. 와이파이에서 올리는 게 좋아요.
+                  </p>
+                )}
+                {fileProblem && <div className="msg msg-error">⚠️ {fileProblem}</div>}
+
+                {busy && (
+                  <div>
+                    <div className="progress-bar"><div style={{ width: `${Math.round(progress * 100)}%` }} /></div>
+                    <div style={{ fontSize: 13.5 }}>
+                      {message || '올리는 중'} {Math.round(progress * 100)}%
+                      {file && file.size > 30 * MB ? ` (${Math.round((progress * file.size) / MB)}/${Math.round(file.size / MB)}MB)` : ''}
+                    </div>
+                    <p className="muted" style={{ fontSize: 12.5 }}>📱 끝날 때까지 <b>이 화면을 켜 둔 채로</b> 기다려 주세요. 다른 앱으로 가거나 화면이 꺼지면 올리기가 멈춰요.</p>
+                  </div>
+                )}
+                {status === 'done' && <div className="msg msg-ok">✅ {chosen.label} 제출 완료! 선생님이 영상을 보고 채점해요.</div>}
+                {status === 'error' && message && <div className="msg msg-error">⚠️ {message}</div>}
+                {status !== 'done' && (
+                  <button type="button" className="btn btn-accent btn-block" onClick={uploadFile} disabled={!file || busy || blocked || !!fileProblem}>
+                    {busy ? '올리는 중...' : `${chosen.label} 올리기`}
+                  </button>
+                )}
+              </div>
             )}
-          </div>
+          </>
         )}
       </div>
 
       <div className="card">
         <h2>내가 낸 영상 ({mine.length})</h2>
         {mine.length === 0 && <p className="muted" style={{ margin: 0 }}>아직 낸 영상이 없어요.</p>}
-        {mine.map((v) => (
-          <div key={v.id} className="list-row">
-            <span>✅ {formatWhen(v.created_at)}</span>
-            <span className="muted">{v.size_bytes ? `${Math.round((v.size_bytes / MB) * 10) / 10}MB` : ''}</span>
-          </div>
-        ))}
-        {mine.length > 1 && <p className="muted" style={{ fontSize: 12.5, marginBottom: 0 }}>여러 개를 냈으면 선생님은 보통 가장 최근 영상으로 채점해요.</p>}
+        {mine.map((v) => {
+          const k = kindInfo(kindOf(v));
+          return (
+            <div key={v.id} className="list-row">
+              <span>{k.icon} {k.label} · {formatWhen(v.created_at)}</span>
+              <span className="muted">{v.size_bytes ? `${Math.round((v.size_bytes / MB) * 10) / 10}MB` : ''}</span>
+            </div>
+          );
+        })}
+        {mine.length > 1 && <p className="muted" style={{ fontSize: 12.5, marginBottom: 0 }}>같은 종류를 여러 번 냈으면 선생님은 보통 가장 최근 영상으로 채점해요.</p>}
       </div>
     </div>
   );

@@ -18,6 +18,12 @@ const API_BASE = Deno.env.get('GOOGLE_API_BASE') ?? 'https://www.googleapis.com'
 const FN_URL = Deno.env.get('ARCHERY_FN_URL') ?? `${SUPABASE_URL}/functions/v1/archery-drive`;
 const ROOT_FOLDER_NAME = '양궁 수행평가 영상';
 const SCOPES = 'https://www.googleapis.com/auth/drive.file openid email';
+// 영상 종류: 드라이브 폴더 이름 / 파일 이름에 붙는 말. 모르는 값은 record 로.
+const KINDS: Record<string, { folder: string; tag: string }> = {
+  posture: { folder: '자세평가 영상', tag: '자세' },
+  record: { folder: '기록 영상', tag: '기록' },
+};
+const kindOf = (v: unknown) => (v === 'posture' ? 'posture' : 'record');
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
 
 const CORS = {
@@ -165,16 +171,18 @@ async function studentReady(st: Student) {
   return { ready: !!(row?.connected && row.refresh_token) && !!(CLIENT_ID && CLIENT_SECRET) };
 }
 
-// 폴더: 양궁 수행평가 영상 › 학급 › 날짜, 파일 이름: 학번_이름_시각.webm
+// 폴더: 양궁 수행평가 영상 › 학급 › 자세평가 영상|기록 영상 › 날짜, 파일 이름: 학번_이름_자세|기록_시각.webm
 // 이름·학급은 클라이언트가 보낸 값이 아니라 DB에서 찾은 값을 쓴다.
 async function startUpload(st: Student, body: Record<string, unknown>) {
   const teacherId = st.teacherId;
+  const kind = kindOf(body.kind);
   const now = kstNow();
   const date = now.slice(0, 10);
   const root = await rootFolder(teacherId);
-  const folder = await findOrCreateFolder(teacherId, date, await findOrCreateFolder(teacherId, clean(st.className, 30) || '학급', root));
+  const classFolder = await findOrCreateFolder(teacherId, clean(st.className, 30) || '학급', root);
+  const folder = await findOrCreateFolder(teacherId, date, await findOrCreateFolder(teacherId, KINDS[kind].folder, classFolder));
   const ext = (/\.([a-z0-9]{2,5})$/i.exec(String(body.fileName ?? ''))?.[1] || 'webm').toLowerCase();
-  const name = `${clean(st.number, 20)}_${clean(st.name, 20)}_${now.slice(11, 19).replace(/:/g, '')}.${ext}`;
+  const name = `${clean(st.number, 20)}_${clean(st.name, 20)}_${KINDS[kind].tag}_${now.slice(11, 19).replace(/:/g, '')}.${ext}`;
   const mime = /^video\/[\w.+-]+$/.test(String(body.mimeType ?? '')) ? String(body.mimeType) : 'video/webm';
   const headers: Record<string, string> = {
     Authorization: `Bearer ${await accessToken(teacherId)}`,
@@ -188,8 +196,8 @@ async function startUpload(st: Student, body: Record<string, unknown>) {
     method: 'POST', headers,
     body: JSON.stringify({
       name, parents: [folder], mimeType: mime,
-      description: `${st.className} ${st.number} ${st.name} ${date}`,
-      appProperties: { student_id: st.id }, // finish_upload 에서 "이 학생이 올린 파일"인지 확인용
+      description: `${st.className} ${st.number} ${st.name} ${KINDS[kind].folder} ${date}`,
+      appProperties: { student_id: st.id, kind }, // finish_upload 에서 주인·종류 확인용(클라이언트가 나중에 바꿔 보낼 수 없게)
     }),
   });
   if (!r.ok) throw new HttpError(502, '드라이브 업로드 준비 실패: ' + (await r.text()).slice(0, 200));
@@ -224,11 +232,12 @@ async function finishUpload(st: Student, body: Record<string, unknown>) {
     headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
     body: JSON.stringify({
       student_id: st.id, class_id: st.classId, class_name: st.className, student_number: st.number, student_name: st.name,
+      kind: kindOf(f.appProperties?.kind),
       drive_file_id: f.id, drive_link: f.webViewLink || null, file_name: f.name, size_bytes: Number(f.size) || null,
       mime_type: f.mimeType || null, duration_sec: Number.isFinite(dur) && dur > 0 && dur < 36000 ? Math.round(dur) : null,
     }),
   })).json();
-  return { submissionId: rows[0]?.id ?? null, fileId: f.id, fileName: f.name, size: Number(f.size) || null, link: f.webViewLink || null };
+  return { submissionId: rows[0]?.id ?? null, kind: rows[0]?.kind ?? kindOf(f.appProperties?.kind), fileId: f.id, fileName: f.name, size: Number(f.size) || null, link: f.webViewLink || null };
 }
 
 // ── 선생님 동작 ──

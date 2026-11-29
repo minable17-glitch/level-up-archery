@@ -206,9 +206,9 @@ async function putRelay(uploadUrl, blob, onProgress, onStatus) {
   throw new Error('드라이브 업로드가 끝나지 않았어요.');
 }
 
-/** 학생 영상을 선생님 드라이브에 올리고 제출 기록까지 남김 → { submissionId, fileId, fileName, link, size, route } */
-export async function uploadToDrive({ blob, fileName, durationSec = null, onStatus, onProgress }) {
-  const meta = { fileName, mimeType: blob.type || 'video/webm', size: blob.size };
+/** 학생 영상(kind: posture|record)을 선생님 드라이브에 올리고 제출 기록까지 남김 → { submissionId, fileId, fileName, link, size, route } */
+export async function uploadToDrive({ blob, kind, fileName, durationSec = null, onStatus, onProgress }) {
+  const meta = { kind, fileName, mimeType: blob.type || 'video/webm', size: blob.size };
   onStatus?.('드라이브에 올릴 준비 중...');
   let start = await callDrive('start_upload', { ...meta, origin: window.location.origin });
   let file, route = 'direct';
