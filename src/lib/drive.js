@@ -28,7 +28,7 @@ const RELAY_CHUNK = 4 * 1024 * 1024; // 예비 경로 조각 크기 (256KB 배�
 // 이미 로그인된 세션을 그대로 쓴다. 여기서 새 익명 세션을 만들면 학생/교사 신원이 끊긴다(HANDOFF §13).
 async function authHeaders() {
   const { data } = await supabase.auth.getSession();
-  if (!data.session) throw new Error('로그인이 풀렸어요. 다시 로그인해 주세요.');
+  if (!data.session) throw Object.assign(new Error('로그인이 풀렸어요. 다시 로그인해 주세요.'), { authLost: true });
   return { Authorization: `Bearer ${data.session.access_token}`, apikey: SUPABASE_ANON_KEY };
 }
 
@@ -37,7 +37,7 @@ async function readResult(res) {
   try { data = await res.json(); } catch { /* 아래에서 처리 */ }
   if (!res.ok || !data?.ok) {
     if (res.status === 404) throw new Error('드라이브 연결 함수(archery-drive)가 아직 배포되지 않았어요.');
-    throw new Error(data?.error || `드라이브 연결 오류 (${res.status})`);
+    throw Object.assign(new Error(data?.error || `드라이브 연결 오류 (${res.status})`), { status: res.status });
   }
   return data;
 }
@@ -59,6 +59,10 @@ export async function callDrive(action, payload = {}, { timeoutMs = 60000 } = {}
     throw e;
   } finally { clearTimeout(timer); }
 }
+
+/** 학생 화면인데 서버가 이 폰을 그 학생으로 못 알아보는 경우(다른 폰에서 같은 이름으로
+ *  로그인했거나, 이 폰에서 '관리자' 로그인 화면에 들어갔다 온 경우) → 다시 로그인해야 함 */
+export const studentAuthLost = (e) => !!e && (e.authLost || e.status === 401 || (e.status === 403 && /학생으로 로그인/.test(e.message || '')));
 
 // ── 선생님: 연결 상태 / 연결 / 끊기 ──
 export const driveStatus = () => callDrive('status');

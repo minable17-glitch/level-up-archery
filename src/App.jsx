@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import RoleGate from './components/RoleGate';
 import StudentLoginGate from './components/StudentLoginGate';
 import DayList from './components/DayList';
@@ -9,6 +9,7 @@ import { getSession, clearSession, getTeacherSession } from './lib/session';
 import { logout as apiLogout } from './lib/api';
 import { startAutoFlush } from './lib/offlineQueue';
 import VideoSubmit from './components/VideoSubmit';
+import { driveReady, studentAuthLost } from './lib/drive';
 import { TargetIcon, ChartIcon, CameraIcon } from './components/icons';
 
 // 오프라인 중에 쓴 기록/성찰 답변을 인터넷이 연결되면 자동으로 재전송.
@@ -31,6 +32,41 @@ export default function App() {
   });
   const [activeTab, setActiveTab] = useState('days');
   const [selectedDay, setSelectedDay] = useState(null);
+
+  // 서버가 이 폰을 그 학생으로 알아보는지 한 번 확인(다른 폰에서 같은 이름으로 로그인했거나
+  // '관리자' 로그인 화면에 들어갔다 오면 이 폰의 익명 로그인이 바뀌어 저장·영상 제출이 막힘)
+  const [authLost, setAuthLost] = useState(false);
+  const studentId = mode === 'student' ? student?.id : null;
+  useEffect(() => {
+    if (!studentId) return undefined;
+    let cancelled = false;
+    driveReady().then(() => { if (!cancelled) setAuthLost(false); })
+      .catch((e) => { if (!cancelled && studentAuthLost(e)) setAuthLost(true); });
+    return () => { cancelled = true; };
+  }, [studentId]);
+
+  // 학생 로그인 화면으로 바로(기록은 서버에 그대로 있음)
+  async function handleRelogin() {
+    await apiLogout().catch(() => {});
+    clearSession();
+    setStudent(null);
+    setAuthLost(false);
+    setActiveTab('days');
+    setSelectedDay(null);
+    setMode('student');
+  }
+
+  // 학생 폰에서 '관리자'로 가면 익명 로그인이 새로 바뀌므로 학생 로그인도 같이 정리
+  async function goAdminFromStudent() {
+    if (!window.confirm('관리자(선생님) 화면으로 가면 이 폰의 학생 로그인이 풀려요. 학생은 다시 로그인해야 해요. 계속할까요?')) return;
+    await apiLogout().catch(() => {});
+    clearSession();
+    setStudent(null);
+    setAuthLost(false);
+    setActiveTab('days');
+    setSelectedDay(null);
+    setMode('admin');
+  }
 
   async function handleLogout() {
     await apiLogout();
@@ -67,7 +103,7 @@ export default function App() {
           <div className="row" style={{ gap: 6 }}>
             <button
               type="button"
-              onClick={() => setMode('admin')}
+              onClick={goAdminFromStudent}
               style={{ background: 'none', border: '1px solid rgba(255,255,255,0.4)', color: '#fff', borderRadius: 8, padding: '5px 9px', fontSize: 11, cursor: 'pointer' }}
             >
               관리자
@@ -83,6 +119,13 @@ export default function App() {
         </div>
       </div>
       <div className="app-main">
+        {authLost && (
+          <div className="msg msg-error" style={{ marginBottom: 12 }}>
+            ⚠️ 이 폰의 로그인이 풀렸어요. 다른 폰에서 내 이름으로 로그인했거나 '관리자'를 눌렀다 오면 이렇게 돼요.
+            다시 로그인해 주세요. <b>기록은 그대로 있어요.</b>
+            <button type="button" className="btn btn-primary btn-block" style={{ marginTop: 8 }} onClick={handleRelogin}>다시 로그인하기</button>
+          </div>
+        )}
         {activeTab === 'days' && !selectedDay && (
           <DayList classId={student.classId} onSelectDay={setSelectedDay} />
         )}
@@ -90,7 +133,7 @@ export default function App() {
           <DayView day={selectedDay} onBack={() => setSelectedDay(null)} />
         )}
         {activeTab === 'records' && <MyRecordsTab classId={student.classId} />}
-        {activeTab === 'video' && <VideoSubmit />}
+        {activeTab === 'video' && <VideoSubmit onRelogin={handleRelogin} />}
       </div>
       <div className="bottom-nav">
         {TABS.map((t) => (

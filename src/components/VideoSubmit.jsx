@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { adminListStudents, myClassVideoRoster, myVideoSubmissions } from '../lib/api';
-import { driveReady, FILE_READ_HELP, probeFile, uploadToDrive } from '../lib/drive';
+import { driveReady, FILE_READ_HELP, probeFile, studentAuthLost, uploadToDrive } from '../lib/drive';
 import { keepAwake } from '../lib/keepAwake';
 import { holdReload } from '../lib/updateGuard';
 import { canRecord } from '../lib/recorder';
@@ -20,9 +20,10 @@ const PREVIEW_UPLOAD_MSG = '미리보기라 실제로 올라가지 않아요. �
 // 학생: 수행평가 촬영 영상(자세평가 영상 / 기록 영상)을 선생님 구글 드라이브로 제출.
 // 친구 폰을 빌려 내는 경우가 있어서, 먼저 명렬표에서 "누구 영상인지" 이름을 누르게 한다.
 // preview: 교사의 "학생 화면 미리보기" — 촬영·고르기까지는 똑같이 해 보되 올리기는 하지 않음(previewClassId 로 명렬표).
-export default function VideoSubmit({ preview = false, previewClassId = null }) {
+export default function VideoSubmit({ preview = false, previewClassId = null, onRelogin = null }) {
   const [ready, setReady] = useState(preview ? true : null); // null(확인 중) | true | false
   const [readyError, setReadyError] = useState('');
+  const [authLost, setAuthLost] = useState(false);
   const [mine, setMine] = useState([]);
   const [roster, setRoster] = useState(null); // null(불러오는 중) | [] | [{ student_id, student_number, name, is_me, posture_at, record_at }]
   const [rosterError, setRosterError] = useState(false);
@@ -60,7 +61,11 @@ export default function VideoSubmit({ preview = false, previewClassId = null }) 
     let cancelled = false;
     driveReady()
       .then((r) => { if (!cancelled) setReady(!!r.ready); })
-      .catch((e) => { if (!cancelled) { setReady(null); setReadyError(e?.message || '선생님 드라이브 연결을 확인하지 못했어요.'); } });
+      .catch((e) => {
+        if (cancelled) return;
+        if (studentAuthLost(e)) { setReady(false); setAuthLost(true); return; }
+        setReady(null); setReadyError(e?.message || '선생님 드라이브 연결을 확인하지 못했어요.');
+      });
     myVideoSubmissions().then((rows) => { if (!cancelled) setMine(rows); }).catch(() => { /* 목록은 못 불러와도 제출은 가능 */ });
     return () => { cancelled = true; };
   }, [preview]);
@@ -113,7 +118,8 @@ export default function VideoSubmit({ preview = false, previewClassId = null }) 
     } catch (e) {
       console.error(e);
       setStatus('error');
-      if (e?.fileRead) { setMessage(''); setFileProblem(`${e.message}${e.detail ? ` (${e.detail})` : ''}`); }
+      if (studentAuthLost(e)) { setAuthLost(true); setMessage(''); }
+      else if (e?.fileRead) { setMessage(''); setFileProblem(`${e.message}${e.detail ? ` (${e.detail})` : ''}`); }
       else setMessage((e?.message || '올리는 중 문제가 생겼어요.') + (e?.detail ? ` (${e.detail})` : ''));
     }
   }
@@ -139,7 +145,13 @@ export default function VideoSubmit({ preview = false, previewClassId = null }) 
           <b>자세평가 영상</b>과 <b>기록 영상</b>을 따로 내요. 찍은 영상은 선생님 구글 드라이브로 바로 가고, 선생님만 볼 수 있어요.
         </p>
         {ready === null && !readyError && <p className="muted" style={{ fontSize: 13 }}>준비 확인 중...</p>}
-        {blocked && <div className="msg msg-error">선생님이 아직 영상 받을 준비(구글 드라이브 연결)를 하지 않았어요. 선생님께 알려 주세요.</div>}
+        {authLost && (
+          <div className="msg msg-error" style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between' }}>
+            <span>⚠️ 로그인이 풀려서 영상을 낼 수 없어요.</span>
+            {onRelogin && <button type="button" className="btn btn-primary" style={{ padding: '6px 10px', fontSize: 13, flexShrink: 0 }} onClick={onRelogin}>다시 로그인</button>}
+          </div>
+        )}
+        {blocked && !authLost && <div className="msg msg-error">선생님이 아직 영상 받을 준비(구글 드라이브 연결)를 하지 않았어요. 선생님께 알려 주세요.</div>}
         {readyError && <div className="msg msg-error">⚠️ {readyError}</div>}
 
         {!noRoster && (
