@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { canRecord, createRecorder, openCamera, stopStream } from '../lib/recorder';
+import { holdReload } from '../lib/updateGuard';
 
 const MB = 1024 * 1024;
 const fmt = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
@@ -23,6 +24,9 @@ export default function VideoCapture({ submit, maxSeconds = 180, disabled = fals
   const boxRef = useRef(null);
 
   useEffect(() => () => stopStream(streamRef.current), []); // 화면을 벗어나면 카메라를 반드시 끈다
+  // 찍는 중·확인 중·올리는 중에는 새 버전 새로고침을 미룸(찍은 영상이 날아가지 않게)
+  const busy = phase === 'opening' || phase === 'ready' || phase === 'recording' || phase === 'review' || phase === 'uploading';
+  useEffect(() => (busy ? holdReload() : undefined), [busy]);
   useEffect(() => () => { if (review?.url) URL.revokeObjectURL(review.url); }, [review]);
   useEffect(() => { if (phase === 'review' || phase === 'done' || phase === 'error') boxRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, [phase]);
 

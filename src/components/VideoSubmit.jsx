@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { adminListStudents, myClassVideoRoster, myVideoSubmissions } from '../lib/api';
 import { driveReady, FILE_READ_HELP, probeFile, uploadToDrive } from '../lib/drive';
 import { keepAwake } from '../lib/keepAwake';
+import { holdReload } from '../lib/updateGuard';
 import { canRecord } from '../lib/recorder';
 import { VIDEO_KINDS, kindInfo, kindOf } from '../lib/videoKinds';
 import VideoCapture from './VideoCapture';
@@ -82,11 +83,12 @@ export default function VideoSubmit({ preview = false, previewClassId = null }) 
   async function submit(blob, { fileName, durationSec, onStatus, onProgress }) {
     if (preview) throw new Error(PREVIEW_UPLOAD_MSG);
     const release = await keepAwake();
+    const releaseReload = holdReload();
     try {
       const r = await uploadToDrive({ blob, kind, forStudentId: who && !who.is_me ? who.student_id : null, fileName, durationSec, onStatus, onProgress });
       await refreshMine();
       return r;
-    } finally { release(); }
+    } finally { release(); releaseReload(); }
   }
 
   // 영상을 고르면 바로 읽어 봄: 못 읽는 파일이면 기다리게 하지 않고 곧바로 알려 줌

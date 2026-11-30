@@ -15,6 +15,11 @@ export default defineConfig({
       injectRegister: false,
       includeAssets: ['favicon.svg'],
       workbox: {
+        // 새 버전이 나오면 기다리지 않고 바로 교체. (injectRegister: false 라서 플러그인이
+        // 이 두 값을 자동으로 켜 주지 않음 → 꺼져 있으면 아이폰처럼 탭을 계속 살려 두는
+        // 폰은 예전 화면에 몇 주씩 머물렀다.)
+        skipWaiting: true,
+        clientsClaim: true,
         cleanupOutdatedCaches: true,
         // 기본 네비게이션 폴백(캐시 우선)을 끄고, 아래 NetworkFirst 규칙이
         // 모든 화면 이동 요청을 대신 처리하게 함

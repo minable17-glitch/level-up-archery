@@ -3,10 +3,12 @@ import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
 import './index.css'
 import App from './App.jsx'
+import { requestReload } from './lib/updateGuard'
 
 // 새 버전이 배포되면 앱을 자동으로 새로고침해서 최신 코드를 바로 받도록 함
 registerSW({
   immediate: true,
+  onNeedReload: requestReload, // 영상 촬영·업로드 중이면 끝난 뒤에 새로고침
   onRegisteredSW(_swUrl, registration) {
     if (!registration) return;
     // 탭을 오래 켜두거나 다시 돌아왔을 때도 새 버전이 있는지 주기적으로 다시 확인
@@ -22,7 +24,7 @@ let refreshingForUpdate = false;
 navigator.serviceWorker?.addEventListener('controllerchange', () => {
   if (refreshingForUpdate) return;
   refreshingForUpdate = true;
-  window.location.reload();
+  requestReload();
 });
 
 createRoot(document.getElementById('root')).render(
