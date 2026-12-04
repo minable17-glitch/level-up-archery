@@ -12,6 +12,7 @@ import AdminRecords from './AdminRecords';
 import AdminAssessment from './AdminAssessment';
 import AdminGrading from './AdminGrading';
 import StudentPreview from './StudentPreview';
+import VideoEntryCard from './VideoEntryCard';
 import { TargetIcon, ChevronIcon } from './icons';
 
 const SUB_TABS = [
@@ -276,7 +277,7 @@ function readDriveNotice() {
   return result ? DRIVE_NOTICES[result] || DRIVE_NOTICES.error : null;
 }
 
-function ClassPicker({ onSelect, onLogout, notice }) {
+function ClassPicker({ onSelect, onLogout, notice, onOpenVideo }) {
   const [classes, setClasses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -327,6 +328,7 @@ function ClassPicker({ onSelect, onLogout, notice }) {
       </div>
       <div className="app-main">
         {notice && <div className={`msg ${notice.ok ? 'msg-ok' : 'msg-error'}`}>{notice.text}</div>}
+        {onOpenVideo && <VideoEntryCard onOpen={onOpenVideo} showLink />}
         <div className="card">
           <h2>내 학급 목록</h2>
           {loading && <p className="muted">불러오는 중...</p>}
@@ -418,7 +420,7 @@ function ClassCodeEditor({ classId, code, onUpdated }) {
   );
 }
 
-export default function AdminTab({ onExit }) {
+export default function AdminTab({ onExit, onOpenVideo }) {
   const [teacher, setTeacher] = useState(() => getTeacherSession());
   const [selectedClass, setSelectedClass] = useState(null);
   const [subTab, setSubTab] = useState('records');
@@ -444,7 +446,7 @@ export default function AdminTab({ onExit }) {
   }
 
   if (!selectedClass) {
-    return <ClassPicker onSelect={setSelectedClass} onLogout={handleLogout} notice={driveNotice} />;
+    return <ClassPicker onSelect={setSelectedClass} onLogout={handleLogout} notice={driveNotice} onOpenVideo={onOpenVideo} />;
   }
 
   if (studentPreview) {

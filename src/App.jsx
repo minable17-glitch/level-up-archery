@@ -27,12 +27,14 @@ export default function App() {
   // 'student' | 'admin' | null(=역할 선택 화면). 이미 로그인된 학생/교사가 있으면 바로 그 화면으로
   // (앱을 완전히 껐다 켜거나 새로고침해도 로그아웃을 누르기 전까진 다시 로그인하지 않아도 됨).
   const [mode, setMode] = useState(() => {
-    // 주소 끝이 #video 면 로그인 없이 영상 제출 화면부터(제출용 QR)
-    if (window.location.hash === '#video') return 'video';
+    // 주소 끝이 #video(-posture|-record) 면 로그인 없이 영상 제출 화면부터(학생에게 보낸 링크·QR)
+    if (/^#video(-posture|-record)?$/.test(window.location.hash)) return 'video';
     if (getSession()) return 'student';
     if (getTeacherSession()) return 'admin';
     return null;
   });
+  const [videoKind, setVideoKind] = useState(() => (/^#video-(posture|record)$/.exec(window.location.hash)?.[1] ?? null));
+  const openVideo = (kind) => { setVideoKind(kind ?? null); setMode('video'); window.scrollTo(0, 0); };
   const [activeTab, setActiveTab] = useState('days');
   const [selectedDay, setSelectedDay] = useState(null);
 
@@ -83,6 +85,7 @@ export default function App() {
   if (mode === 'video') {
     return (
       <PublicVideoSubmit
+        initialKind={videoKind}
         onExit={() => {
           if (window.location.hash) window.history.replaceState(null, '', window.location.pathname + window.location.search);
           setMode(getSession() ? 'student' : getTeacherSession() ? 'admin' : null);
@@ -92,11 +95,11 @@ export default function App() {
   }
 
   if (mode === null) {
-    return <RoleGate onPickStudent={() => setMode('student')} onPickAdmin={() => setMode('admin')} onPickVideo={() => setMode('video')} />;
+    return <RoleGate onPickStudent={() => setMode('student')} onPickAdmin={() => setMode('admin')} onPickVideo={openVideo} />;
   }
 
   if (mode === 'admin') {
-    return <AdminTab onExit={() => setMode(null)} />;
+    return <AdminTab onExit={() => setMode(null)} onOpenVideo={openVideo} />;
   }
 
   if (!student) {

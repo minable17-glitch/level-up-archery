@@ -3,12 +3,13 @@ import { publicVideoClasses } from '../lib/api';
 import { ensureSignedIn } from '../lib/drive';
 import { TargetIcon } from './icons';
 import VideoSubmit from './VideoSubmit';
+import { kindInfo } from '../lib/videoKinds';
 
 const LAST_CLASS_KEY = 'archery_public_video_class';
 
 // 첫 화면 "수행평가 영상 제출": 로그인 없이 반 → 명렬표에서 이름 → 영상 종류 → 촬영/올리기 (캐치볼 앱 방식).
 // 주소 끝에 #video 를 붙이면 바로 이 화면이 열린다(제출용 QR).
-export default function PublicVideoSubmit({ onExit }) {
+export default function PublicVideoSubmit({ onExit, initialKind = null }) {
   const [classes, setClasses] = useState(null);
   const [error, setError] = useState('');
   const [classId, setClassId] = useState(() => {
@@ -49,7 +50,7 @@ export default function PublicVideoSubmit({ onExit }) {
             처음으로
           </button>
         </div>
-        <div className="sub">로그인 없이 · 명렬표에서 이름을 골라 내요</div>
+        <div className="sub">{initialKind ? `${kindInfo(initialKind).icon} ${kindInfo(initialKind).label} · ` : ''}로그인 없이 · 명렬표에서 이름을 골라 내요</div>
       </div>
       <div className="app-main">
         <div className="card">
@@ -70,7 +71,7 @@ export default function PublicVideoSubmit({ onExit }) {
             </div>
           )}
         </div>
-        {current && <VideoSubmit key={current.class_id} publicClassId={current.class_id} />}
+        {current && <VideoSubmit key={current.class_id} publicClassId={current.class_id} initialKind={initialKind} />}
       </div>
     </div>
   );

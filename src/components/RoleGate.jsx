@@ -1,4 +1,5 @@
 import { TargetIcon } from './icons';
+import VideoEntryCard from './VideoEntryCard';
 
 export default function RoleGate({ onPickStudent, onPickAdmin, onPickVideo }) {
   return (
@@ -11,6 +12,7 @@ export default function RoleGate({ onPickStudent, onPickAdmin, onPickVideo }) {
         <div className="sub">양궁 성장일지</div>
       </div>
       <div className="app-main">
+        {onPickVideo && <VideoEntryCard onOpen={onPickVideo} />}
         <div className="card center">
           <h2 style={{ marginBottom: 4 }}>역할을 선택하세요</h2>
           <p className="muted" style={{ marginTop: 0, fontSize: 13, marginBottom: 20 }}>
@@ -25,15 +27,7 @@ export default function RoleGate({ onPickStudent, onPickAdmin, onPickVideo }) {
             </button>
           </div>
         </div>
-        {onPickVideo && (
-          <button type="button" className="card" onClick={onPickVideo} style={{ width: '100%', textAlign: 'left', cursor: 'pointer', border: '2px solid var(--primary)', display: 'flex', alignItems: 'center', gap: 12 }}>
-            <span style={{ fontSize: 30 }}>📹</span>
-            <span>
-              <span style={{ display: 'block', fontWeight: 800, fontSize: 16.5, color: 'var(--primary)' }}>수행평가 영상 제출</span>
-              <span className="muted" style={{ display: 'block', fontSize: 13 }}>로그인 없이 명렬표에서 이름을 골라 바로 내요</span>
-            </span>
-          </button>
-        )}
+
       </div>
     </div>
   );

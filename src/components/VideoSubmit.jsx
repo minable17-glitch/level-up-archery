@@ -23,7 +23,7 @@ const PREVIEW_UPLOAD_MSG = '미리보기라 실제로 올라가지 않아요. �
 // publicClassId: 로그인 없이 첫 화면에서 내는 경우(캐치볼처럼) — 그 반 명렬표에서 이름을 골라 낸다.
 const toRosterRows = (rows, meIndex = -1) => rows.map((r, i) => ({ student_id: r.student_id, student_number: r.student_number, name: r.name, is_me: i === meIndex, posture_at: r.posture_at ?? null, record_at: r.record_at ?? null }));
 
-export default function VideoSubmit({ preview = false, previewClassId = null, publicClassId = null, onRelogin = null }) {
+export default function VideoSubmit({ preview = false, previewClassId = null, publicClassId = null, initialKind = null, onRelogin = null }) {
   const isPublic = !!publicClassId;
   const [ready, setReady] = useState(preview ? true : null); // null(확인 중) | true | false
   const [readyError, setReadyError] = useState('');
@@ -32,7 +32,7 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
   const [roster, setRoster] = useState(null); // null(불러오는 중) | [] | [{ student_id, student_number, name, is_me, posture_at, record_at }]
   const [rosterError, setRosterError] = useState(false);
   const [whoId, setWhoId] = useState(null); // 영상 주인. 이름을 눌러야 정해짐(폰 주인 이름으로 잘못 내는 실수 방지)
-  const [kind, setKind] = useState(null); // 어떤 영상을 낼지 먼저 고르게 함(잘못된 종류로 내는 실수 방지)
+  const [kind, setKind] = useState(initialKind); // 어떤 영상을 낼지 먼저 고르게 함(첫 화면의 자세/기록 버튼으로 들어오면 그 종류)
   const [mode, setMode] = useState(() => (canRecord() ? 'live' : 'file'));
 
   // 찍어 둔 영상 올리기
@@ -102,7 +102,7 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
   }
   // 로그인 없이: 한 폰으로 여러 명이 차례로 낼 때 처음(이름 고르기)으로
   function nextPerson() {
-    setWhoId(null); setKind(null); setLastDone(null);
+    setWhoId(null); setKind(initialKind); setLastDone(null);
     resetUpload();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
