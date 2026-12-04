@@ -6,7 +6,7 @@ import {
 import AdminStudentDetail from './AdminStudentDetail';
 import RosterImport from './RosterImport';
 
-export default function AdminRecords({ classId }) {
+export default function AdminRecords({ classId, className = '' }) {
   const [students, setStudents] = useState([]);
   const [logs, setLogs] = useState([]);
   const [reflections, setReflections] = useState([]);
@@ -72,6 +72,8 @@ export default function AdminRecords({ classId }) {
 
   return (
     <div>
+      <RosterImport classId={classId} className={className} count={students.length} onAdded={() => adminListStudents(classId).then(setStudents).catch(() => {})} />
+
       <div className="card">
         <h2>🏆 명중 랭킹 (TOP {Math.min(20, ranking.length)})</h2>
         <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>모든 일차의 명중 발수를 합산한 순위예요.</p>
@@ -99,8 +101,6 @@ export default function AdminRecords({ classId }) {
           </div>
         )}
       </div>
-
-      <RosterImport classId={classId} count={students.length} onAdded={() => adminListStudents(classId).then(setStudents).catch(() => {})} />
 
       <div className="card">
         <h2>학생 명단 ({students.length}명)</h2>

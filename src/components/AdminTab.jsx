@@ -493,7 +493,7 @@ export default function AdminTab({ onExit, onOpenVideo }) {
           </div>
         </div>
 
-        {subTab === 'records' && <AdminRecords classId={selectedClass.id} />}
+        {subTab === 'records' && <AdminRecords classId={selectedClass.id} className={selectedClass.name} />}
         {subTab === 'days' && <AdminDayManager classId={selectedClass.id} />}
         {subTab === 'assess' && <AdminAssessment classId={selectedClass.id} />}
         {subTab === 'grading' && <AdminGrading classId={selectedClass.id} />}
