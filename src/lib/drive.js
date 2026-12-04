@@ -64,6 +64,24 @@ export async function callDrive(action, payload = {}, { timeoutMs = 60000 } = {}
  *  로그인했거나, 이 폰에서 '관리자' 로그인 화면에 들어갔다 온 경우) → 다시 로그인해야 함 */
 export const studentAuthLost = (e) => !!e && (e.authLost || e.status === 401 || (e.status === 403 && /학생으로 로그인/.test(e.message || '')));
 
+// ── 로그인 없이 제출(첫 화면) ──
+// 함수는 아무나 두드리지 못하게 익명 로그인이라도 있어야 한다. 이미 학생/교사 로그인이 있으면 그대로 쓰고
+// (새로 만들면 그 사람 신원이 끊김), 없을 때만 익명 로그인을 새로 받는다.
+let signingIn = null; // 동시에 여러 번 불려도 익명 로그인은 한 번만(횟수 제한에 걸리지 않게)
+export function ensureSignedIn() {
+  signingIn ||= (async () => {
+    const { data } = await supabase.auth.getSession();
+    if (data.session) return;
+    const { error } = await supabase.auth.signInAnonymously();
+    if (error) throw new Error('접속 준비에 실패했어요. 잠시 뒤 다시 해 주세요. (' + error.message + ')');
+  })().finally(() => { signingIn = null; });
+  return signingIn;
+}
+export async function publicReady(classId) {
+  await ensureSignedIn();
+  return callDrive('public_ready', { classId });
+}
+
 // ── 선생님: 연결 상태 / 연결 / 끊기 ──
 export const driveStatus = () => callDrive('status');
 export async function startDriveConnect() {
@@ -211,11 +229,14 @@ async function putRelay(uploadUrl, blob, onProgress, onStatus) {
 }
 
 /** 학생 영상(kind: posture|record)을 선생님 드라이브에 올리고 제출 기록까지 남김 → { submissionId, fileId, fileName, link, size, route }
- *  forStudentId: 친구 폰을 빌려 낼 때 영상 주인(같은 반 학생) id. 비우면 로그인한 나. */
-export async function uploadToDrive({ blob, kind, forStudentId = null, fileName, durationSec = null, onStatus, onProgress }) {
-  const meta = { kind, forStudentId, fileName, mimeType: blob.type || 'video/webm', size: blob.size };
+ *  forStudentId: 친구 폰을 빌려 낼 때 영상 주인(같은 반 학생) id. 비우면 로그인한 나.
+ *  publicTarget: { classId, studentId } — 로그인 없이 첫 화면에서 명렬표로 낼 때. */
+export async function uploadToDrive({ blob, kind, forStudentId = null, publicTarget = null, fileName, durationSec = null, onStatus, onProgress }) {
+  const pub = publicTarget ? { classId: publicTarget.classId, studentId: publicTarget.studentId } : null;
+  const startAction = pub ? 'public_start_upload' : 'start_upload';
+  const meta = { kind, ...(pub || { forStudentId }), fileName, mimeType: blob.type || 'video/webm', size: blob.size };
   onStatus?.('드라이브에 올릴 준비 중...');
-  let start = await callDrive('start_upload', { ...meta, origin: window.location.origin });
+  let start = await callDrive(startAction, { ...meta, origin: window.location.origin });
   // 함수가 예전 버전이면 forStudentId 를 모르고 폰 주인 이름으로 올려 버림 → 시작 전에 멈춤
   if (forStudentId && !start.studentName) throw new Error('친구 영상 대신 내기가 아직 준비되지 않았어요(선생님이 서버 업데이트 중). 친구 폰으로 내 주세요.');
   let file, route = 'direct';
@@ -227,7 +248,7 @@ export async function uploadToDrive({ blob, kind, forStudentId = null, fileName,
       catch (e) {
         if (e.network || e.fileRead) throw e;
         // 조각 보내기가 처음부터 막히는 브라우저: 한 번에 보내기
-        start = await callDrive('start_upload', { ...meta, origin: window.location.origin });
+        start = await callDrive(startAction, { ...meta, origin: window.location.origin });
         file = await putDirect(start.uploadUrl, blob, onProgress);
       }
     }
@@ -237,11 +258,11 @@ export async function uploadToDrive({ blob, kind, forStudentId = null, fileName,
     route = 'relay';
     onStatus?.('다른 길로 올리는 중... (조금 더 걸려요)');
     onProgress?.(0);
-    start = await callDrive('start_upload', meta);
+    start = await callDrive(startAction, meta);
     file = await putRelay(start.uploadUrl, blob, onProgress, onStatus);
   }
   onStatus?.('올라간 파일 확인 중...');
-  const done = await callDrive('finish_upload', { fileId: file.id, durationSec });
+  const done = await callDrive(pub ? 'public_finish_upload' : 'finish_upload', { fileId: file.id, durationSec, ...(pub || {}) });
   return { submissionId: done.submissionId, fileId: done.fileId, fileName: done.fileName || start.fileName, link: done.link, size: done.size, route };
 }
 

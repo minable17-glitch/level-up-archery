@@ -1,6 +1,6 @@
 import { TargetIcon } from './icons';
 
-export default function RoleGate({ onPickStudent, onPickAdmin }) {
+export default function RoleGate({ onPickStudent, onPickAdmin, onPickVideo }) {
   return (
     <div className="app-shell">
       <div className="app-header">
@@ -25,6 +25,15 @@ export default function RoleGate({ onPickStudent, onPickAdmin }) {
             </button>
           </div>
         </div>
+        {onPickVideo && (
+          <button type="button" className="card" onClick={onPickVideo} style={{ width: '100%', textAlign: 'left', cursor: 'pointer', border: '2px solid var(--primary)', display: 'flex', alignItems: 'center', gap: 12 }}>
+            <span style={{ fontSize: 30 }}>📹</span>
+            <span>
+              <span style={{ display: 'block', fontWeight: 800, fontSize: 16.5, color: 'var(--primary)' }}>수행평가 영상 제출</span>
+              <span className="muted" style={{ display: 'block', fontSize: 13 }}>로그인 없이 명렬표에서 이름을 골라 바로 내요</span>
+            </span>
+          </button>
+        )}
       </div>
     </div>
   );

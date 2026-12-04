@@ -104,6 +104,24 @@ async function requireStudent(req: Request): Promise<Student> {
   return c.student;
 }
 
+// 로그인 없이 내는 화면(첫 화면 "영상 제출")도 앱이 받아 둔 익명 로그인은 있어야 한다(아무나 함수만 두드리지 못하게).
+async function requireSignedIn(req: Request): Promise<string> {
+  return (await caller(req)).uid;
+}
+
+// 명렬표에서 고른 학생: 그 반 학생이고, 그 반 선생님이 있어야 한다.
+async function rosterStudent(classId: unknown, studentId: unknown): Promise<Student> {
+  const cid = String(classId ?? ''), sid = String(studentId ?? '');
+  if (!UUID.test(cid) || !UUID.test(sid)) throw new HttpError(400, '반과 이름을 먼저 골라 주세요.');
+  const st = await firstRow<{ id: string; class_id: string; student_number: string; name: string }>(
+    `students?id=eq.${sid}&select=id,class_id,student_number,name&limit=1`,
+  );
+  if (!st || st.class_id !== cid) throw new HttpError(403, '그 반 명렬표에 없는 학생이에요.');
+  const cls = await firstRow<{ name: string; teacher_id: string | null }>(`classes?id=eq.${cid}&select=name,teacher_id`);
+  if (!cls?.teacher_id) throw new HttpError(409, '이 반은 담당 선생님이 없어요.');
+  return { id: st.id, classId: cid, className: cls.name, number: st.student_number, name: st.name, teacherId: cls.teacher_id };
+}
+
 // 친구 폰을 빌려 내는 경우: 영상 주인(명렬표에서 고른 학생)은 폰 주인과 같은 학급이어야 한다.
 async function classmate(me: Student, studentId: unknown): Promise<Student> {
   const id = String(studentId ?? '');
@@ -183,10 +201,29 @@ async function studentReady(st: Student) {
   return { ready: !!(row?.connected && row.refresh_token) && !!(CLIENT_ID && CLIENT_SECRET) };
 }
 
+async function publicReady(body: Record<string, unknown>) {
+  const cid = String(body.classId ?? '');
+  if (!UUID.test(cid)) throw new HttpError(400, '반을 먼저 골라 주세요.');
+  const cls = await firstRow<{ teacher_id: string | null }>(`classes?id=eq.${cid}&select=teacher_id`);
+  if (!cls?.teacher_id) return { ready: false };
+  const row = await driveRow(cls.teacher_id);
+  return { ready: !!(row?.connected && row.refresh_token) && !!(CLIENT_ID && CLIENT_SECRET) };
+}
+
 // 폴더: 양궁 수행평가 영상 › 학급 › 자세평가 영상|기록 영상 › 날짜, 파일 이름: 학번_이름_자세|기록_시각.webm
 // 이름·학급은 클라이언트가 보낸 값이 아니라 DB에서 찾은 값을 쓴다.
 async function startUpload(me: Student, body: Record<string, unknown>) {
   const st = await classmate(me, body.forStudentId);
+  return await startUploadFor(st, body, me.id, st.id !== me.id ? ` (${me.number} ${me.name} 폰으로 냄)` : '');
+}
+
+// 로그인 없이: 명렬표에서 고른 학생. 끝낼 때 같은 기기(익명 로그인)인지 확인하려고 uploaded_by 에 남긴다.
+async function publicStartUpload(uid: string, body: Record<string, unknown>) {
+  const st = await rosterStudent(body.classId, body.studentId);
+  return await startUploadFor(st, body, `public:${uid}`, ' (로그인 없이 명렬표로 냄)');
+}
+
+async function startUploadFor(st: Student, body: Record<string, unknown>, uploadedBy: string, note: string) {
   const teacherId = st.teacherId;
   const kind = kindOf(body.kind);
   const now = kstNow();
@@ -209,9 +246,9 @@ async function startUpload(me: Student, body: Record<string, unknown>) {
     method: 'POST', headers,
     body: JSON.stringify({
       name, parents: [folder], mimeType: mime,
-      description: `${st.className} ${st.number} ${st.name} ${KINDS[kind].folder} ${date}${st.id !== me.id ? ` (${me.number} ${me.name} 폰으로 냄)` : ''}`,
+      description: `${st.className} ${st.number} ${st.name} ${KINDS[kind].folder} ${date}${note}`,
       // finish_upload 에서 주인·종류·올린 폰 확인용(클라이언트가 나중에 바꿔 보낼 수 없게)
-      appProperties: { student_id: st.id, kind, uploaded_by: me.id },
+      appProperties: { student_id: st.id, kind, uploaded_by: uploadedBy },
     }),
   });
   if (!r.ok) throw new HttpError(502, '드라이브 업로드 준비 실패: ' + (await r.text()).slice(0, 200));
@@ -245,6 +282,21 @@ async function finishUpload(me: Student, body: Record<string, unknown>) {
   if (owner !== me.id && uploadedBy !== me.id) throw new HttpError(403, '내가 올린 파일이 아니에요.');
   const st = await classmate(me, owner);
   const by = uploadedBy === me.id ? me : await classmate(me, uploadedBy).catch(() => me); // 실제로 올린 폰 주인
+  return await recordSubmission(st, f, body, by.id, `${by.number} ${by.name}`);
+}
+
+// 로그인 없이 낸 영상 확인: 그 학생 파일이고, 이 기기(익명 로그인)에서 시작한 업로드여야 한다.
+async function publicFinishUpload(uid: string, body: Record<string, unknown>) {
+  const st = await rosterStudent(body.classId, body.studentId);
+  const id = String(body.fileId ?? '');
+  if (!/^[\w-]{10,}$/.test(id)) throw new HttpError(400, '파일 ID 가 올바르지 않아요.');
+  const f = await (await gapi(st.teacherId, `/drive/v3/files/${id}?fields=id,name,size,mimeType,webViewLink,trashed,appProperties`)).json();
+  if (f.trashed) throw new HttpError(400, '파일이 휴지통에 있어요.');
+  if (f.appProperties?.student_id !== st.id || f.appProperties?.uploaded_by !== `public:${uid}`) throw new HttpError(403, '이 폰에서 올린 파일이 아니에요.');
+  return await recordSubmission(st, f, body, null, '로그인 없이(명렬표)');
+}
+
+async function recordSubmission(st: Student, f: Record<string, any>, body: Record<string, unknown>, byId: string | null, byName: string) {
   const dur = Number(body.durationSec);
   const rows = await (await db('video_submissions?on_conflict=drive_file_id', {
     method: 'POST',
@@ -252,7 +304,7 @@ async function finishUpload(me: Student, body: Record<string, unknown>) {
     body: JSON.stringify({
       student_id: st.id, class_id: st.classId, class_name: st.className, student_number: st.number, student_name: st.name,
       kind: kindOf(f.appProperties?.kind),
-      submitted_by: by.id, submitted_by_name: `${by.number} ${by.name}`,
+      submitted_by: byId, submitted_by_name: byName,
       drive_file_id: f.id, drive_link: f.webViewLink || null, file_name: f.name, size_bytes: Number(f.size) || null,
       mime_type: f.mimeType || null, duration_sec: Number.isFinite(dur) && dur > 0 && dur < 36000 ? Math.round(dur) : null,
     }),
@@ -327,7 +379,7 @@ async function handle(req: Request): Promise<Response> {
     if (req.method === 'GET' && (url.searchParams.has('code') || url.searchParams.has('error'))) return await oauthCallback(url);
     if (req.method === 'GET') return json({ ok: true, service: 'archery-drive', configured: !!(CLIENT_ID && CLIENT_SECRET) });
     if (url.searchParams.get('action') === 'relay') {
-      await requireStudent(req);
+      await requireSignedIn(req); // 학생 로그인·로그인 없이 제출 둘 다(업로드 주소는 구글 업로드 주소만 허용)
       return json({ ok: true, ...(await relayChunk(req, url)) });
     }
     const body = await req.json().catch(() => ({}));
@@ -339,6 +391,9 @@ async function handle(req: Request): Promise<Response> {
       case 'ready': return json({ ok: true, ...(await studentReady(await requireStudent(req))) });
       case 'start_upload': return json({ ok: true, ...(await startUpload(await requireStudent(req), body)) });
       case 'finish_upload': return json({ ok: true, ...(await finishUpload(await requireStudent(req), body)) });
+      case 'public_ready': await requireSignedIn(req); return json({ ok: true, ...(await publicReady(body)) });
+      case 'public_start_upload': return json({ ok: true, ...(await publicStartUpload(await requireSignedIn(req), body)) });
+      case 'public_finish_upload': return json({ ok: true, ...(await publicFinishUpload(await requireSignedIn(req), body)) });
       default: throw new HttpError(400, '알 수 없는 요청: ' + body.action);
     }
   } catch (e) {

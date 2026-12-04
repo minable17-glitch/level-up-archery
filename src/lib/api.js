@@ -439,6 +439,24 @@ export async function myClassVideoRoster() {
   return data || [];
 }
 
+// 로그인 없이 제출(첫 화면): 영상을 받을 준비가 된 반 목록 / 그 반 명렬표
+export async function publicVideoClasses() {
+  const { data, error } = await supabase.rpc('public_video_classes');
+  if (error) throw error;
+  return data || [];
+}
+export async function publicClassRoster(classId) {
+  const { data, error } = await supabase.rpc('public_class_roster', { p_class_id: classId });
+  if (error) throw error;
+  return data || [];
+}
+// 선생님: 명렬표 붙여 넣기("학번 이름" 한 줄씩) → 새로 넣은 학생 수
+export async function adminAddStudents(classId, lines) {
+  const { data, error } = await supabase.rpc('admin_add_students', { p_class_id: classId, p_lines: lines });
+  if (error) throw error;
+  return data ?? 0;
+}
+
 export async function adminListVideoSubmissions(classId) {
   const { data, error } = await supabase.rpc('admin_list_video_submissions', { p_class_id: classId });
   if (error) throw error;

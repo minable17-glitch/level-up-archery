@@ -9,6 +9,7 @@ import { getSession, clearSession, getTeacherSession } from './lib/session';
 import { logout as apiLogout } from './lib/api';
 import { startAutoFlush } from './lib/offlineQueue';
 import VideoSubmit from './components/VideoSubmit';
+import PublicVideoSubmit from './components/PublicVideoSubmit';
 import { driveReady, studentAuthLost } from './lib/drive';
 import { TargetIcon, ChartIcon, CameraIcon } from './components/icons';
 
@@ -26,6 +27,8 @@ export default function App() {
   // 'student' | 'admin' | null(=역할 선택 화면). 이미 로그인된 학생/교사가 있으면 바로 그 화면으로
   // (앱을 완전히 껐다 켜거나 새로고침해도 로그아웃을 누르기 전까진 다시 로그인하지 않아도 됨).
   const [mode, setMode] = useState(() => {
+    // 주소 끝이 #video 면 로그인 없이 영상 제출 화면부터(제출용 QR)
+    if (window.location.hash === '#video') return 'video';
     if (getSession()) return 'student';
     if (getTeacherSession()) return 'admin';
     return null;
@@ -77,8 +80,19 @@ export default function App() {
     setMode(null);
   }
 
+  if (mode === 'video') {
+    return (
+      <PublicVideoSubmit
+        onExit={() => {
+          if (window.location.hash) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          setMode(getSession() ? 'student' : getTeacherSession() ? 'admin' : null);
+        }}
+      />
+    );
+  }
+
   if (mode === null) {
-    return <RoleGate onPickStudent={() => setMode('student')} onPickAdmin={() => setMode('admin')} />;
+    return <RoleGate onPickStudent={() => setMode('student')} onPickAdmin={() => setMode('admin')} onPickVideo={() => setMode('video')} />;
   }
 
   if (mode === 'admin') {

@@ -4,6 +4,7 @@ import {
   adminListReflectionQuestionsByClass, adminListReflectionAnswers,
 } from '../lib/api';
 import AdminStudentDetail from './AdminStudentDetail';
+import RosterImport from './RosterImport';
 
 export default function AdminRecords({ classId }) {
   const [students, setStudents] = useState([]);
@@ -98,6 +99,8 @@ export default function AdminRecords({ classId }) {
           </div>
         )}
       </div>
+
+      <RosterImport classId={classId} count={students.length} onAdded={() => adminListStudents(classId).then(setStudents).catch(() => {})} />
 
       <div className="card">
         <h2>학생 명단 ({students.length}명)</h2>

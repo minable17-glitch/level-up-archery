@@ -1437,3 +1437,103 @@ language sql security definer set search_path = public, extensions as $$
   order by s.student_number, s.name;
 $$;
 grant execute on function my_class_video_roster() to anon, authenticated;
+
+-- ── 로그인 없이 수행평가 영상 제출 (첫 화면 → 반 고르기 → 명렬표에서 이름) ─────────
+-- 캐치볼 앱처럼 로그인 없이 명렬표에서 이름을 골라 낸다. 영상 파일·제출 기록은 여전히
+-- 엣지 함수(service role)만 다루고, 학생은 그 반 명렬표에 있는 학생만 고를 수 있다.
+
+-- 선생님이 명렬표를 미리 넣을 수 있게: 아직 로그인 안 한 학생은 PIN 이 비어 있다가
+-- 처음 로그인할 때 그 PIN 으로 정해진다.
+alter table students alter column pin_hash drop not null;
+
+create or replace function student_login(p_class_code text, p_student_number text, p_name text, p_pin text)
+returns table(id uuid, class_id uuid, student_number text, name text)
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_class classes%rowtype;
+  v_student students%rowtype;
+begin
+  if p_pin !~ '^[0-9]{4}$' then
+    raise exception 'PIN은 숫자 4자리로 입력해주세요';
+  end if;
+  select * into v_class from classes where classes.code = upper(trim(p_class_code));
+  if not found then
+    raise exception '학급 코드를 찾을 수 없어요';
+  end if;
+
+  select * into v_student from students
+    where students.class_id = v_class.id
+      and students.student_number = trim(p_student_number)
+      and students.name = trim(p_name);
+
+  if not found then
+    insert into students (class_id, student_number, name, pin_hash, auth_user_id)
+    values (v_class.id, trim(p_student_number), trim(p_name), crypt(p_pin, gen_salt('bf')), auth.uid())
+    returning * into v_student;
+  elsif v_student.pin_hash is null then
+    -- 선생님이 명렬표로 넣어 둔 학생의 첫 로그인: 이 PIN 으로 정한다
+    update students set pin_hash = crypt(p_pin, gen_salt('bf')), auth_user_id = auth.uid() where students.id = v_student.id;
+  else
+    if v_student.pin_hash <> crypt(p_pin, v_student.pin_hash) then
+      raise exception 'PIN이 올바르지 않아요';
+    end if;
+    update students set auth_user_id = auth.uid() where students.id = v_student.id;
+  end if;
+
+  return query select v_student.id, v_student.class_id, v_student.student_number, v_student.name;
+end;
+$$;
+grant execute on function student_login(text, text, text, text) to anon, authenticated;
+
+-- 선생님: 명렬표 붙여 넣기. 한 줄에 "학번 이름"(탭·쉼표·공백 구분). 이미 있는 학생은 건너뜀.
+create or replace function admin_add_students(p_class_id uuid, p_lines text)
+returns int
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_line text;
+  v_num text;
+  v_name text;
+  v_added int := 0;
+begin
+  perform assert_class_owner(p_class_id);
+  foreach v_line in array regexp_split_to_array(coalesce(p_lines, ''), E'\\r?\\n') loop
+    v_line := btrim(regexp_replace(v_line, E'[\\t,]+', ' ', 'g'));
+    continue when v_line = '';
+    v_num := split_part(v_line, ' ', 1);
+    v_name := btrim(substr(v_line, length(v_num) + 1));
+    continue when v_num !~ '^[0-9]{1,10}$' or v_name = '' or length(v_name) > 30;
+    insert into students (class_id, student_number, name)
+    values (p_class_id, v_num, v_name)
+    on conflict (class_id, student_number, name) do nothing;
+    if found then v_added := v_added + 1; end if;
+  end loop;
+  return v_added;
+end;
+$$;
+grant execute on function admin_add_students(uuid, text) to anon, authenticated;
+
+-- 첫 화면 "영상 제출": 영상을 받을 준비(드라이브 연결)가 된 선생님의 반만 보여 준다.
+create or replace function public_video_classes()
+returns table(class_id uuid, class_name text, teacher_name text)
+language sql security definer set search_path = public, extensions as $$
+  select c.id, c.name, t.username
+  from classes c
+  join teachers t on t.id = c.teacher_id
+  join teacher_drive d on d.teacher_id = c.teacher_id and d.connected and d.refresh_token is not null
+  where exists (select 1 from students s where s.class_id = c.id)
+  order by c.name, t.username;
+$$;
+grant execute on function public_video_classes() to anon, authenticated;
+
+-- 그 반 명렬표 + 종류별 가장 최근 제출 시각(영상 내용·링크는 안 보여 줌)
+create or replace function public_class_roster(p_class_id uuid)
+returns table(student_id uuid, student_number text, name text, posture_at timestamptz, record_at timestamptz)
+language sql security definer set search_path = public, extensions as $$
+  select s.id, s.student_number, s.name,
+    (select max(v.created_at) from video_submissions v where v.student_id = s.id and v.kind = 'posture'),
+    (select max(v.created_at) from video_submissions v where v.student_id = s.id and v.kind = 'record')
+  from students s
+  where s.class_id = p_class_id
+  order by s.student_number, s.name;
+$$;
+grant execute on function public_class_roster(uuid) to anon, authenticated;
