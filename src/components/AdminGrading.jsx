@@ -55,7 +55,7 @@ function Segmented({ value, onChange }) {
   );
 }
 
-function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, onBack, onNext }) {
+function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, onBack, onNext, students = [], onChangeVideo = null }) {
   const [g, setG] = useState(initialGrade);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -100,7 +100,7 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
         </h2>
       </div>
 
-      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} />}
+      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} students={students} onChanged={onChangeVideo} />}
 
       <div className="card">
         <h2>① 슈팅 정확도 <span className="muted" style={{ fontWeight: 400, fontSize: 13 }}>— {accuracy} / 10점</span></h2>
@@ -234,12 +234,31 @@ export default function AdminGrading({ classId }) {
         if (!cancelled) setLoading(false);
       }
     })();
-    // 영상 목록은 따로: 못 불러와도(영상 SQL을 아직 안 돌렸어도) 채점은 그대로 쓸 수 있게
-    adminListVideoSubmissions(classId)
-      .then((v) => { if (!cancelled) { setVideos(v); setVideosError(''); } })
-      .catch((e) => { if (!cancelled) setVideosError(e?.message || '영상 목록을 불러오지 못했어요.'); });
     return () => { cancelled = true; };
   }, [classId]);
+
+  // 영상 목록은 따로: 못 불러와도(영상 SQL을 아직 안 돌렸어도) 채점은 그대로 쓸 수 있게.
+  // 수업 중 학생들이 계속 내므로 30초마다·화면으로 돌아올 때마다 다시 불러온다.
+  const [videosAt, setVideosAt] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => adminListVideoSubmissions(classId)
+      .then((v) => { if (!cancelled) { setVideos(v); setVideosError(''); setVideosAt(new Date()); } })
+      .catch((e) => { if (!cancelled) setVideosError(e?.message || '영상 목록을 불러오지 못했어요.'); });
+    load();
+    const id = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 30000);
+    const onVis = () => { if (document.visibilityState === 'visible') load(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { cancelled = true; clearInterval(id); document.removeEventListener('visibilitychange', onVis); };
+  }, [classId]);
+
+  async function refreshVideos() {
+    setRefreshing(true);
+    try { setVideos(await adminListVideoSubmissions(classId)); setVideosError(''); setVideosAt(new Date()); }
+    catch (e) { setVideosError(e?.message || '영상 목록을 불러오지 못했어요.'); }
+    finally { setRefreshing(false); }
+  }
 
   const videosByStudent = {};
   for (const v of videos) (videosByStudent[v.student_id] ||= []).push(v);
@@ -321,6 +340,8 @@ export default function AdminGrading({ classId }) {
         initialGrade={initialGrade}
         videos={videosByStudent[selectedStudent.student_id] || []}
         onDeleteVideo={(id) => setVideos((prev) => prev.filter((v) => v.id !== id))}
+        students={students}
+        onChangeVideo={(row) => setVideos((prev) => prev.map((v) => (v.id === row.id ? { ...v, ...row } : v)))}
         onSaved={handleSaved}
         onBack={() => { setSelectedStudent(null); setInitialGrade(null); }}
         onNext={next ? () => { setInitialGrade(null); openStudent(next); window.scrollTo(0, 0); } : null}
@@ -335,6 +356,12 @@ export default function AdminGrading({ classId }) {
     <div className="card">
       <h2>📝 수행평가 채점 (정확도10 + 자세5 + 성찰5 = 20점)</h2>
       <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>학생을 눌러 채점하세요. 저장은 학생별로 덮어쓰기 돼요(다시 열어서 고칠 수 있어요).</p>
+      <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+        <span className="muted" style={{ fontSize: 12.5 }}>
+          영상 {videos.length}개{videosAt ? ` · ${String(videosAt.getHours()).padStart(2, '0')}:${String(videosAt.getMinutes()).padStart(2, '0')}:${String(videosAt.getSeconds()).padStart(2, '0')} 기준 (30초마다 자동)` : ''}
+        </span>
+        <button type="button" className="btn btn-outline" style={{ padding: '6px 10px', fontSize: 12.5 }} onClick={refreshVideos} disabled={refreshing}>{refreshing ? '불러오는 중...' : '🔄 새로고침'}</button>
+      </div>
       {students.length === 0 && <p className="muted">아직 등록된 학생이 없어요.</p>}
       {students.length > 0 && (
         <>
@@ -345,12 +372,13 @@ export default function AdminGrading({ classId }) {
                 {students.map((s) => {
                   const grade = gradesByStudent[s.student_id];
                   const theirs = videosByStudent[s.student_id] || [];
-                  const kindsIn = VIDEO_KINDS.filter((k) => theirs.some((v) => kindOf(v) === k.key)).map((k) => k.icon).join('');
+                  // 종류별 개수(같은 종류를 두 번 낸 학생은 숫자로 — 잘못 낸 영상이 섞였는지 보기 쉽게)
+                  const kindsIn = VIDEO_KINDS.map((k) => { const n = theirs.filter((v) => kindOf(v) === k.key).length; return n ? `${k.icon}${n > 1 ? n : ''}` : ''; }).join('');
                   return (
                     <tr key={s.student_id} onClick={() => openStudent(s)} style={{ cursor: 'pointer' }}>
                       <td>{s.student_number}</td>
                       <td style={{ textDecoration: 'underline' }}>{s.name}</td>
-                      <td title="🧍 자세평가 영상 · 🎯 기록 영상">{kindsIn || '-'}</td>
+                      <td title="🧍 자세평가 영상 · 🎯 기록 영상 (숫자는 낸 개수)">{kindsIn || '-'}</td>
                       <td>{grade ? grade.accuracy_score : '-'}</td>
                       <td>{grade ? grade.posture_score : '-'}</td>
                       <td>{grade ? grade.reflection_score : '-'}</td>

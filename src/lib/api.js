@@ -457,6 +457,13 @@ export async function adminAddStudents(classId, lines) {
   return data ?? 0;
 }
 
+// 같은 학생이 두 줄로 생긴 경우: from 의 기록·영상·채점을 into 로 옮기고 from 을 지움 → 옮긴 기록 수
+export async function adminMergeStudents(fromId, intoId) {
+  const { data, error } = await supabase.rpc('admin_merge_students', { p_from: fromId, p_into: intoId });
+  if (error) throw error;
+  return data ?? 0;
+}
+
 export async function adminListVideoSubmissions(classId) {
   const { data, error } = await supabase.rpc('admin_list_video_submissions', { p_class_id: classId });
   if (error) throw error;

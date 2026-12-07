@@ -312,6 +312,44 @@ async function recordSubmission(st: Student, f: Record<string, any>, body: Recor
   return { submissionId: rows[0]?.id ?? null, studentName: st.name, kind: rows[0]?.kind ?? kindOf(f.appProperties?.kind), fileId: f.id, fileName: f.name, size: Number(f.size) || null, link: f.webViewLink || null };
 }
 
+// ── 선생님: 잘못 낸 영상 고치기(종류 바꾸기 / 다른 학생으로 옮기기) ──
+// 제출 기록과 드라이브 파일(이름·폴더·appProperties)을 함께 고친다.
+async function fixVideo(teacherId: string, body: Record<string, unknown>) {
+  const sid = String(body.submissionId ?? '');
+  if (!UUID.test(sid)) throw new HttpError(400, '영상 기록 ID 가 올바르지 않아요.');
+  const row = await firstRow<{ id: string; student_id: string; class_id: string; class_name: string | null; drive_file_id: string; kind: string; created_at: string; file_name: string | null }>(
+    `video_submissions?id=eq.${sid}&select=id,student_id,class_id,class_name,drive_file_id,kind,created_at,file_name&limit=1`,
+  );
+  if (!row) throw new HttpError(404, '영상 기록을 찾을 수 없어요.');
+  const cls = await firstRow<{ name: string; teacher_id: string | null }>(`classes?id=eq.${row.class_id}&select=name,teacher_id`);
+  if (!cls || cls.teacher_id !== teacherId) throw new HttpError(403, '이 반 영상이 아니에요.');
+  const st = await rosterStudent(row.class_id, body.studentId ?? row.student_id);
+  const kind = body.kind == null ? kindOf(row.kind) : kindOf(body.kind);
+
+  // 드라이브: 양궁 수행평가 영상 › 반 › 종류 폴더 › (제출한 날) 로 옮기고, 이름의 학번_이름_종류 를 고친다
+  const f = await (await gapi(teacherId, `/drive/v3/files/${row.drive_file_id}?fields=id,name,parents,appProperties`)).json();
+  const date = new Date(new Date(row.created_at).getTime() + 9 * 3600_000).toISOString().slice(0, 10);
+  const root = await rootFolder(teacherId);
+  const classFolder = await findOrCreateFolder(teacherId, clean(cls.name, 30) || '학급', root);
+  const folder = await findOrCreateFolder(teacherId, date, await findOrCreateFolder(teacherId, KINDS[kind].folder, classFolder));
+  const old = String(f.name ?? row.file_name ?? '');
+  const time = /_(\d{6})\.[a-z0-9]+$/i.exec(old)?.[1] ?? '000000';
+  const ext = (/\.([a-z0-9]{2,5})$/i.exec(old)?.[1] || 'mp4').toLowerCase();
+  const name = `${clean(st.number, 20)}_${clean(st.name, 20)}_${KINDS[kind].tag}_${time}.${ext}`;
+  const parents = (f.parents ?? []).filter((p: string) => p !== folder);
+  const qs = new URLSearchParams({ fields: 'id,name,webViewLink', addParents: folder, ...(parents.length ? { removeParents: parents.join(',') } : {}) });
+  await gapi(teacherId, `/drive/v3/files/${row.drive_file_id}?${qs}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, appProperties: { ...(f.appProperties ?? {}), student_id: st.id, kind } }),
+  });
+
+  const rows = await (await db(`video_submissions?id=eq.${sid}`, {
+    method: 'PATCH', headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({ student_id: st.id, student_number: st.number, student_name: st.name, kind, file_name: name }),
+  })).json();
+  return { submission: rows[0] ?? null };
+}
+
 // ── 선생님 동작 ──
 
 async function authUrl(teacherId: string, body: Record<string, unknown>) {
@@ -387,6 +425,7 @@ async function handle(req: Request): Promise<Response> {
       case 'status': return json({ ok: true, ...(await status(await requireTeacher(req))) });
       case 'auth_url': return json({ ok: true, ...(await authUrl(await requireTeacher(req), body)) });
       case 'disconnect': return json(await disconnect(await requireTeacher(req)));
+      case 'fix_video': return json({ ok: true, ...(await fixVideo(await requireTeacher(req), body)) });
       case 'token': return json({ ok: true, accessToken: await accessToken(await requireTeacher(req)), apiBase: API_BASE });
       case 'ready': return json({ ok: true, ...(await studentReady(await requireStudent(req))) });
       case 'start_upload': return json({ ok: true, ...(await startUpload(await requireStudent(req), body)) });

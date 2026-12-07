@@ -15,6 +15,21 @@ function formatWhen(iso) {
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+// 같은 폰에서 같은 영상 파일을 다른 학생 이름으로 또 올리는 실수 막기(앨범에서 최근 영상을 그대로 고르는 경우)
+const SENT_KEY = 'archery_sent_files';
+const fingerprint = (f) => (f ? `${f.name}|${f.size}|${f.lastModified}` : '');
+function sentInfo(f) {
+  try { return JSON.parse(localStorage.getItem(SENT_KEY) || '{}')[fingerprint(f)] || null; } catch { return null; }
+}
+function rememberSent(f, info) {
+  try {
+    const all = JSON.parse(localStorage.getItem(SENT_KEY) || '{}');
+    all[fingerprint(f)] = { ...info, at: Date.now() };
+    const keep = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, 80);
+    localStorage.setItem(SENT_KEY, JSON.stringify(Object.fromEntries(keep)));
+  } catch { /* 무시 */ }
+}
+
 const PREVIEW_UPLOAD_MSG = '미리보기라 실제로 올라가지 않아요. 학생으로 로그인했을 때만 선생님 드라이브로 올라가요.';
 
 // 학생: 수행평가 촬영 영상(자세평가 영상 / 기록 영상)을 선생님 구글 드라이브로 제출.
@@ -135,11 +150,13 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
 
   async function uploadFile() {
     if (!file) return;
+    if (!confirmUpload()) return;
     try { await probeFile(file); }
     catch (e) { setFileProblem(`${e?.message || FILE_READ_HELP}${e?.detail ? ` (${e.detail})` : ''}`); return; }
     setStatus('uploading'); setProgress(0); setMessage('');
     try {
       await submit(file, { fileName: file.name, durationSec: null, onStatus: setMessage, onProgress: setProgress });
+      rememberSent(file, { studentId: who?.student_id ?? null, name: who?.name ?? '', kind });
       setStatus('done'); setMessage('');
     } catch (e) {
       console.error(e);
@@ -163,6 +180,22 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
     return mine.find((v) => kindOf(v) === k) || null; // mine 은 최신순
   };
   const chosen = who && kind ? kindInfo(kind) : null;
+  const whoText = who ? `${who.student_number ? `${who.student_number} ` : ''}${who.is_me && !isPublic && !who.student_number ? '내' : who.name}` : '';
+  const capLabel = chosen ? `${chosen.icon} ${chosen.label} · ${whoText}` : '';
+  // 이미 이 폰에서 올린 같은 파일인지
+  const sent = mode === 'file' && file ? sentInfo(file) : null;
+  const sentWarn = sent
+    ? (sent.studentId && who?.student_id && sent.studentId !== who.student_id
+      ? `이 영상은 아까 「${sent.name}」 이름(${kindInfo(sent.kind).label})으로 올린 영상이에요. 다른 사람 영상을 고른 건 아닌지 확인해 주세요.`
+      : `이 영상은 이미 ${kindInfo(sent.kind).label}(으)로 올린 영상이에요. 다시 올릴 필요 없어요.`)
+    : '';
+
+  // 올리기 직전 마지막 확인: 누구 영상인지 + 어떤 종류인지
+  function confirmUpload() {
+    if (!chosen || preview) return true;
+    const other = kindInfo(kind === 'record' ? 'posture' : 'record');
+    return window.confirm(`${whoText} 학생의\n${chosen.icon} ${chosen.label}(으)로 올릴까요?\n\n${other.icon} ${other.label}이면 '취소'를 누르고 위에서 종류를 바꿔 주세요.${sentWarn ? `\n\n⚠️ ${sentWarn}` : ''}`);
+  }
   
   return (
     <div>
@@ -208,9 +241,9 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
                 disabled={busy}
                 style={{
                   padding: '12px 8px', borderRadius: 14, cursor: 'pointer', textAlign: 'center', lineHeight: 1.35,
-                  border: `2px solid ${on ? 'var(--primary)' : '#d9d6cc'}`,
-                  background: on ? 'var(--primary)' : '#fff',
-                  color: on ? '#fff' : 'var(--primary)',
+                  border: `2px solid ${on ? k.color : '#d9d6cc'}`,
+                  background: on ? k.color : '#fff',
+                  color: on ? '#fff' : k.color,
                 }}
               >
                 <div style={{ fontSize: 22 }}>{k.icon}</div>
@@ -226,6 +259,9 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
 
         {chosen && (
           <>
+            <div className="msg" style={{ background: chosen.color, color: '#fff', fontSize: 15, fontWeight: 800, textAlign: 'center' }}>
+              지금 내는 영상: {capLabel}
+            </div>
             <div className="msg" style={{ background: 'var(--surface-alt)', color: 'var(--primary)' }}>
               <b>{chosen.icon} {chosen.label}</b> — {chosen.guide}
             </div>
@@ -238,7 +274,7 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
             )}
 
             {/* 종류를 바꾸면 찍어 둔 영상이 다른 종류로 올라가지 않게 새로 시작 */}
-            {mode === 'live' && <VideoCapture key={`${who.student_id}-${kind}`} submit={submit} maxSeconds={MAX_SECONDS} disabled={blocked} />}
+            {mode === 'live' && <VideoCapture key={`${who.student_id}-${kind}`} submit={submit} maxSeconds={MAX_SECONDS} disabled={blocked} label={capLabel} color={chosen.color} confirmUpload={confirmUpload} />}
 
             {mode === 'file' && (
               <div>
@@ -258,6 +294,7 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
                   </p>
                 )}
                 {fileProblem && <div className="msg msg-error">⚠️ {fileProblem}</div>}
+                {sentWarn && status !== 'done' && <div className="msg msg-error">⚠️ {sentWarn}</div>}
 
                 {busy && (
                   <div>
@@ -272,7 +309,7 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
                 {status === 'done' && !isPublic && <div className="msg msg-ok">✅ {forFriend ? `${who.name} ` : ''}{chosen.label} 제출 완료! 선생님이 영상을 보고 채점해요.</div>}
                 {status === 'error' && message && <div className="msg msg-error">⚠️ {message}</div>}
                 {status !== 'done' && (
-                  <button type="button" className="btn btn-accent btn-block" onClick={uploadFile} disabled={!file || busy || blocked || !!fileProblem}>
+                  <button type="button" className="btn btn-accent btn-block" onClick={uploadFile} disabled={!file || busy || blocked || !!fileProblem} style={{ background: chosen.color, color: '#fff' }}>
                     {busy ? '올리는 중...' : `${forFriend || isPublic ? `${who.name} · ` : ''}${chosen.label} 올리기`}
                   </button>
                 )}
@@ -312,6 +349,9 @@ function WhoPicker({ roster, me, who, onPick, disabled, isPublic = false }) {
   const [open, setOpen] = useState(false);
   if (roster === null) return <p className="muted" style={{ fontSize: 13 }}>명렬표 불러오는 중...</p>;
   const mark = (r) => `${r.posture_at ? '🧍' : ''}${r.record_at ? '🎯' : ''}`;
+  // 같은 반에 같은 이름이 둘(학번 잘못 친 로그인 등) → 번호를 꼭 확인하게 표시
+  const nameCount = new Map();
+  for (const r of roster || []) nameCount.set(r.name, (nameCount.get(r.name) || 0) + 1);
 
   if (who && !open) {
     return (
@@ -348,13 +388,15 @@ function WhoPicker({ roster, me, who, onPick, disabled, isPublic = false }) {
               border: `2px solid ${who?.student_id === r.student_id ? 'var(--primary)' : '#e6e3da'}`, background: '#fff', color: 'var(--text, #222)',
             }}
           >
-            <div className="muted" style={{ fontSize: 11.5 }}>{r.student_number}</div>
+            <div className={nameCount.get(r.name) > 1 ? '' : 'muted'} style={{ fontSize: nameCount.get(r.name) > 1 ? 13 : 11.5, fontWeight: nameCount.get(r.name) > 1 ? 800 : 400, color: nameCount.get(r.name) > 1 ? '#b45309' : undefined }}>
+              {r.student_number}{nameCount.get(r.name) > 1 ? ' ⚠️' : ''}
+            </div>
             <div style={{ fontWeight: 700, fontSize: 14 }}>{r.name}</div>
             <div style={{ fontSize: 11, minHeight: 14 }}>{mark(r)}</div>
           </button>
         ))}
       </div>
-      <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>🧍 자세평가 영상 냄 · 🎯 기록 영상 냄 · 명렬표에 이름이 없으면 선생님께 알려 주세요.</p>
+      <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>🧍 자세평가 영상 냄 · 🎯 기록 영상 냄 · ⚠️ 이름이 같은 학생이 있으니 번호를 꼭 확인 · 명렬표에 이름이 없으면 선생님께 알려 주세요.</p>
       {who && <button type="button" className="btn btn-outline btn-block" style={{ marginTop: 8 }} onClick={() => setOpen(false)}>닫기</button>}
     </div>
   );

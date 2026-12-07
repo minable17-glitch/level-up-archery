@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { adminDeleteVideoSubmission } from '../lib/api';
-import { fetchDriveVideo, trashDriveFile } from '../lib/drive';
+import { fetchDriveVideo, fixVideo, trashDriveFile } from '../lib/drive';
 import { VIDEO_KINDS, kindInfo, kindOf } from '../lib/videoKinds';
 
 const MB = 1024 * 1024;
@@ -69,11 +69,13 @@ function DrivePlayer({ fileId }) {
 }
 
 // 선생님 채점 화면 위쪽: 학생이 낸 영상 보기·지우기(자세평가 영상 / 기록 영상 따로). videos 는 최신순.
-export default function VideoReview({ videos, onDeleted }) {
+export default function VideoReview({ videos, onDeleted, students = [], onChanged = null }) {
   // 채점 순서(① 정확도 → ② 자세)에 맞춰 기록 영상부터, 없으면 자세평가 영상부터
   const [kind, setKind] = useState(() => (videos.some((v) => kindOf(v) === 'record') ? 'record' : 'posture'));
   const [selectedId, setSelectedId] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  const [fixing, setFixing] = useState('');
+  const [moveOpen, setMoveOpen] = useState(false);
   const list = videos.filter((v) => kindOf(v) === kind);
   const selected = list.find((v) => v.id === selectedId) || list[0] || null;
 
@@ -91,6 +93,26 @@ export default function VideoReview({ videos, onDeleted }) {
       window.alert('영상을 지우지 못했어요: ' + (e?.message || ''));
     } finally { setDeleting(false); }
   }
+
+  // 학생이 종류를 잘못 골랐거나 다른 사람 이름으로 낸 영상 고치기(드라이브 파일 이름·폴더도 함께)
+  async function fix(change, label) {
+    if (!selected) return;
+    if (!window.confirm(label)) return;
+    setFixing(label);
+    try {
+      const row = await fixVideo(selected.id, change);
+      if (row) {
+        onChanged?.(row);
+        if (change.kind) setKind(row.kind);
+        setSelectedId(null);
+        setMoveOpen(false);
+      }
+    } catch (e) {
+      window.alert('고치지 못했어요: ' + (e?.message || '') + (/알 수 없는 요청/.test(e?.message || '') ? ' (archery-drive 함수를 새 코드로 다시 배포해 주세요)' : ''));
+    } finally { setFixing(''); }
+  }
+  const otherKind = kindInfo(kind === 'record' ? 'posture' : 'record');
+  const moveTargets = students.filter((s) => s.student_id !== selected?.student_id);
 
   return (
     <div className="card">
@@ -122,9 +144,34 @@ export default function VideoReview({ videos, onDeleted }) {
           {byFriend(selected) && <p className="muted" style={{ fontSize: 12.5, margin: '0 0 6px' }}>📱 {selected.submitted_by_name || '다른 학생'} 폰으로 낸 영상이에요.</p>}
           {byPublic(selected) && <p className="muted" style={{ fontSize: 12.5, margin: '0 0 6px' }}>📋 로그인 없이 명렬표에서 이름을 골라 낸 영상이에요.</p>}
           <DrivePlayer key={selected.id} fileId={selected.drive_file_id} />
-          <button type="button" className="btn btn-outline" onClick={remove} disabled={deleting} style={{ marginTop: 10, padding: '6px 10px', fontSize: 12.5 }}>
-            {deleting ? '지우는 중...' : '이 영상 지우기'}
-          </button>
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+            {onChanged && (
+              <button type="button" className="btn btn-outline" disabled={!!fixing} style={{ padding: '6px 10px', fontSize: 12.5 }}
+                onClick={() => fix({ kind: otherKind.key }, `이 영상을 ${otherKind.icon} ${otherKind.label}(으)로 바꿀까요? 드라이브 폴더·파일 이름도 같이 바뀌어요.`)}>
+                {fixing && fixing.includes(otherKind.label) ? '바꾸는 중...' : `${otherKind.icon} ${otherKind.label}(으)로 바꾸기`}
+              </button>
+            )}
+            {onChanged && moveTargets.length > 0 && (
+              <button type="button" className="btn btn-outline" disabled={!!fixing} style={{ padding: '6px 10px', fontSize: 12.5 }} onClick={() => setMoveOpen((v) => !v)}>
+                👤 다른 학생 영상으로 옮기기
+              </button>
+            )}
+            <button type="button" className="btn btn-outline" onClick={remove} disabled={deleting || !!fixing} style={{ padding: '6px 10px', fontSize: 12.5 }}>
+              {deleting ? '지우는 중...' : '이 영상 지우기'}
+            </button>
+          </div>
+          {moveOpen && (
+            <div className="field" style={{ marginTop: 8, marginBottom: 0 }}>
+              <select aria-label="옮길 학생" value="" disabled={!!fixing}
+                onChange={(e) => {
+                  const t = moveTargets.find((s) => s.student_id === e.target.value);
+                  if (t) fix({ studentId: t.student_id }, `이 영상을 ${t.student_number} ${t.name} 학생 영상으로 옮길까요? 드라이브 파일 이름도 같이 바뀌어요.`);
+                }}>
+                <option value="">누구 영상인가요? (학생 고르기)</option>
+                {moveTargets.map((s) => <option key={s.student_id} value={s.student_id}>{s.student_number} {s.name}</option>)}
+              </select>
+            </div>
+          )}
         </>
       )}
     </div>

@@ -5,6 +5,7 @@ import {
 } from '../lib/api';
 import AdminStudentDetail from './AdminStudentDetail';
 import RosterImport from './RosterImport';
+import DuplicateStudents from './DuplicateStudents';
 
 export default function AdminRecords({ classId, className = '' }) {
   const [students, setStudents] = useState([]);
@@ -72,6 +73,7 @@ export default function AdminRecords({ classId, className = '' }) {
 
   return (
     <div>
+      <DuplicateStudents students={students} onMerged={() => adminListStudents(classId).then(setStudents).catch(() => {})} />
       <RosterImport classId={classId} className={className} count={students.length} onAdded={() => adminListStudents(classId).then(setStudents).catch(() => {})} />
 
       <div className="card">

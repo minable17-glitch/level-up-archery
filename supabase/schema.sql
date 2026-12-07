@@ -1537,3 +1537,50 @@ language sql security definer set search_path = public, extensions as $$
   order by s.student_number, s.name;
 $$;
 grant execute on function public_class_roster(uuid) to anon, authenticated;
+
+-- ── 같은 학생이 두 줄로 생긴 경우 합치기 (학번을 잘못 쳐서 로그인 → 새 학생 줄이 생김) ──────
+-- p_from 의 기록·영상·채점을 p_into 로 옮기고 p_from 을 지운다. 같은 일차/문항 기록이 둘 다
+-- 있으면 p_into 쪽을 남긴다. 이 폰의 로그인(auth_user_id)·PIN 도 비어 있으면 넘겨 받는다.
+create or replace function admin_merge_students(p_from uuid, p_into uuid)
+returns int
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_from students%rowtype;
+  v_into students%rowtype;
+  v_moved int := 0;
+  n int;
+begin
+  if p_from = p_into then raise exception '같은 학생이에요'; end if;
+  perform assert_student_owner(p_from);
+  perform assert_student_owner(p_into);
+  select * into v_from from students where id = p_from;
+  select * into v_into from students where id = p_into;
+  if v_from.class_id <> v_into.class_id then raise exception '같은 반 학생끼리만 합칠 수 있어요'; end if;
+
+  update video_submissions set student_id = p_into, student_number = v_into.student_number, student_name = v_into.name where student_id = p_from;
+  get diagnostics n = row_count; v_moved := v_moved + n;
+  update video_submissions set submitted_by = p_into where submitted_by = p_from;
+  update assessment_results set student_id = p_into where student_id = p_from;
+  get diagnostics n = row_count; v_moved := v_moved + n;
+
+  update shooting_logs l set student_id = p_into, student_number = v_into.student_number, student_name = v_into.name
+    where l.student_id = p_from and not exists (select 1 from shooting_logs x where x.student_id = p_into and x.day_id = l.day_id);
+  get diagnostics n = row_count; v_moved := v_moved + n;
+  update reflections r set student_id = p_into, student_number = v_into.student_number, student_name = v_into.name
+    where r.student_id = p_from and not exists (select 1 from reflections x where x.student_id = p_into and x.day_id = r.day_id);
+  get diagnostics n = row_count; v_moved := v_moved + n;
+  update reflection_answers a set student_id = p_into, student_number = v_into.student_number, student_name = v_into.name
+    where a.student_id = p_from and not exists (select 1 from reflection_answers x where x.student_id = p_into and x.question_id = a.question_id);
+  get diagnostics n = row_count; v_moved := v_moved + n;
+  update archery_grades set student_id = p_into where student_id = p_from and not exists (select 1 from archery_grades where student_id = p_into);
+  update equipment set student_id = p_into where student_id = p_from and not exists (select 1 from equipment where student_id = p_into);
+
+  update students set
+    auth_user_id = coalesce(v_into.auth_user_id, v_from.auth_user_id),
+    pin_hash = coalesce(v_into.pin_hash, v_from.pin_hash)
+  where id = p_into;
+  delete from students where id = p_from; -- 남은(겹친) 기록은 함께 지워짐
+  return v_moved;
+end;
+$$;
+grant execute on function admin_merge_students(uuid, uuid) to anon, authenticated;

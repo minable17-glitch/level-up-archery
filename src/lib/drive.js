@@ -64,6 +64,12 @@ export async function callDrive(action, payload = {}, { timeoutMs = 60000 } = {}
  *  로그인했거나, 이 폰에서 '관리자' 로그인 화면에 들어갔다 온 경우) → 다시 로그인해야 함 */
 export const studentAuthLost = (e) => !!e && (e.authLost || e.status === 401 || (e.status === 403 && /학생으로 로그인/.test(e.message || '')));
 
+// ── 선생님: 잘못 낸 영상 고치기 (종류 바꾸기 / 다른 학생으로 옮기기) → 고친 제출 기록 ──
+export async function fixVideo(submissionId, { kind, studentId } = {}) {
+  const r = await callDrive('fix_video', { submissionId, ...(kind ? { kind } : {}), ...(studentId ? { studentId } : {}) });
+  return r.submission;
+}
+
 // ── 로그인 없이 제출(첫 화면) ──
 // 함수는 아무나 두드리지 못하게 익명 로그인이라도 있어야 한다. 이미 학생/교사 로그인이 있으면 그대로 쓰고
 // (새로 만들면 그 사람 신원이 끊김), 없을 때만 익명 로그인을 새로 받는다.

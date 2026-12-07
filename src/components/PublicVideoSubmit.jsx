@@ -3,7 +3,6 @@ import { publicVideoClasses } from '../lib/api';
 import { ensureSignedIn } from '../lib/drive';
 import { TargetIcon } from './icons';
 import VideoSubmit from './VideoSubmit';
-import { kindInfo } from '../lib/videoKinds';
 
 const LAST_CLASS_KEY = 'archery_public_video_class';
 
@@ -50,7 +49,7 @@ export default function PublicVideoSubmit({ onExit, initialKind = null }) {
             처음으로
           </button>
         </div>
-        <div className="sub">{initialKind ? `${kindInfo(initialKind).icon} ${kindInfo(initialKind).label} · ` : ''}로그인 없이 · 명렬표에서 이름을 골라 내요</div>
+        <div className="sub">로그인 없이 · 명렬표에서 이름을 골라 내요</div>
       </div>
       <div className="app-main">
         <div className="card">

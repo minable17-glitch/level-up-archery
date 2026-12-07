@@ -8,7 +8,9 @@ const fmt = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).pad
 // 앱 안에서 바로 촬영: 카메라 켜기(전체 화면) → 촬영 → 찍은 영상 확인 → "올리기" 또는 "다시 찍기".
 // 찍자마자 올리지 않는다(캐치볼에서 실패한 시도까지 올라가는 문제가 있었음).
 // submit(blob, { fileName, durationSec, onStatus, onProgress }) 는 부모(VideoSubmit)가 준다.
-export default function VideoCapture({ submit, maxSeconds = 180, disabled = false }) {
+// label/color: 지금 찍는 영상(누구 · 어떤 종류)을 카메라 화면과 올리기 버튼에 크게 보여 줌.
+// confirmUpload(): 올리기 전에 "이 종류가 맞나요?" 확인(false 면 올리지 않고 확인 화면에 머묾).
+export default function VideoCapture({ submit, maxSeconds = 180, disabled = false, label = '', color = '', confirmUpload = null }) {
   const [phase, setPhase] = useState('idle'); // idle | opening | ready | recording | review | uploading | done | error
   const [message, setMessage] = useState('');
   const [elapsed, setElapsed] = useState(0);
@@ -119,6 +121,7 @@ export default function VideoCapture({ submit, maxSeconds = 180, disabled = fals
 
   async function upload() {
     if (!review) return;
+    if (confirmUpload && !confirmUpload()) return;
     stopStream(streamRef.current);
     streamRef.current = null;
     setPhase('uploading'); setProgress(0); setMessage('');
@@ -146,6 +149,7 @@ export default function VideoCapture({ submit, maxSeconds = 180, disabled = fals
         <div className="cam-view">
           <video ref={videoRef} playsInline muted autoPlay />
           <div className="cam-top">
+            {label && <span className="cam-pill" style={{ background: color || undefined, fontWeight: 800 }}>{label}</span>}
             {phase === 'ready' && <span className="cam-pill">준비되면 빨간 버튼을 누르세요 · 최대 {fmt(maxSeconds)}</span>}
             {phase === 'recording' && <span className="cam-pill rec"><span className="dot" />촬영 중 {fmt(elapsed)} · 남은 시간 {fmt(remain)}</span>}
             {portrait && phase === 'ready' && <span className="cam-pill">📱 폰을 가로로 눕히면 활 쏘는 모습이 더 잘 보여요</span>}
@@ -182,7 +186,7 @@ export default function VideoCapture({ submit, maxSeconds = 180, disabled = fals
             <p style={{ fontSize: 14, marginTop: 0 }}><b>찍은 영상을 확인하세요.</b> 잘 찍혔으면 올리고, 아니면 다시 찍으세요. ({fmt(review.duration)} · {review.sizeMb}MB)</p>
             <video className="video-box" src={review.url} controls playsInline />
             <div className="row" style={{ marginTop: 10 }}>
-              <button type="button" className="btn btn-accent" style={{ flex: 1 }} onClick={upload}>✅ 이 영상 올리기</button>
+              <button type="button" className="btn btn-accent" style={{ flex: 1, ...(color ? { background: color, color: '#fff' } : {}) }} onClick={upload}>✅ {label ? `${label}(으)로 올리기` : '이 영상 올리기'}</button>
               <button type="button" className="btn btn-outline" onClick={retake}>🔄 다시 찍기</button>
             </div>
           </div>
