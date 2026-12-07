@@ -4,11 +4,13 @@ import { driveReady, FILE_READ_HELP, probeFile, publicReady, studentAuthLost, up
 import { keepAwake } from '../lib/keepAwake';
 import { holdReload } from '../lib/updateGuard';
 import { canRecord } from '../lib/recorder';
+import { canCompress, compressVideo, extForMime } from '../lib/compress';
 import { VIDEO_KINDS, kindInfo, kindOf } from '../lib/videoKinds';
 import VideoCapture from './VideoCapture';
 
 const MB = 1024 * 1024;
 const MAX_SECONDS = 180;
+const SHRINK_OVER = 40 * MB; // 이보다 큰 찍어 둔 영상은 기본으로 줄여서 올림
 
 function formatWhen(iso) {
   const d = new Date(iso);
@@ -53,7 +55,9 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
   // 찍어 둔 영상 올리기
   const [file, setFile] = useState(null);
   const [fileProblem, setFileProblem] = useState('');
-  const [status, setStatus] = useState('idle'); // idle | uploading | done | error
+  const [status, setStatus] = useState('idle'); // idle | compressing | uploading | done | error
+  const [shrink, setShrink] = useState(true); // 큰 영상은 줄여서 올리기(폰 원본은 1분에 100~450MB라 학교 와이파이에서 오래 걸림)
+  const [shrinkNote, setShrinkNote] = useState('');
   const [message, setMessage] = useState('');
   const [progress, setProgress] = useState(0);
   const pickSeq = useRef(0);
@@ -102,7 +106,7 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
   }, [preview, isPublic, publicClassId]);
 
   function resetUpload() {
-    setFile(null); setFileProblem(''); setStatus('idle'); setMessage(''); setProgress(0);
+    setFile(null); setFileProblem(''); setStatus('idle'); setMessage(''); setProgress(0); setShrinkNote('');
   }
   function chooseKind(k) {
     if (status === 'uploading') return;
@@ -140,7 +144,7 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
   // 영상을 고르면 바로 읽어 봄: 못 읽는 파일이면 기다리게 하지 않고 곧바로 알려 줌
   async function pickFile(f) {
     const seq = ++pickSeq.current;
-    setFile(f || null); setFileProblem(''); setMessage('');
+    setFile(f || null); setFileProblem(''); setMessage(''); setShrinkNote('');
     if (status !== 'uploading') setStatus('idle');
     if (!f) return;
     if (f.type && !/^video\//.test(f.type) && !/\.(mp4|mov|m4v|webm|mkv|3gp)$/i.test(f.name)) { setFileProblem('영상 파일이 아니에요. 영상을 골라 주세요.'); return; }
@@ -153,9 +157,29 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
     if (!confirmUpload()) return;
     try { await probeFile(file); }
     catch (e) { setFileProblem(`${e?.message || FILE_READ_HELP}${e?.detail ? ` (${e.detail})` : ''}`); return; }
-    setStatus('uploading'); setProgress(0); setMessage('');
+    setProgress(0); setMessage(''); setShrinkNote('');
     try {
-      await submit(file, { fileName: file.name, durationSec: null, onStatus: setMessage, onProgress: setProgress });
+      let blob = file, fileName = file.name, durationSec = null;
+      if (willShrink) {
+        // 줄이는 동안에도 화면 꺼짐·새 버전 새로고침을 막음
+        setStatus('compressing');
+        const release = await keepAwake();
+        const releaseReload = holdReload();
+        try {
+          const out = await compressVideo(file, { onProgress: setProgress });
+          if (out.blob.size < file.size) {
+            blob = out.blob;
+            fileName = file.name.replace(/\.[^.]+$/, '') + '.' + extForMime(out.mimeType);
+            durationSec = Number.isFinite(out.duration) ? Math.round(out.duration) : null;
+            setShrinkNote(`영상을 ${Math.round(file.size / MB)}MB → ${Math.max(1, Math.round(out.blob.size / MB))}MB 로 줄였어요.`);
+          }
+        } catch (e) {
+          console.warn('영상 줄이기 실패, 원본을 올려요', e);
+          setShrinkNote(`이 폰에서는 영상 줄이기가 안 돼서 원본(${Math.round(file.size / MB)}MB)을 그대로 올려요. 시간이 걸릴 수 있어요.`);
+        } finally { release(); releaseReload(); }
+      }
+      setStatus('uploading'); setProgress(0);
+      await submit(blob, { fileName, durationSec, onStatus: setMessage, onProgress: setProgress });
       rememberSent(file, { studentId: who?.student_id ?? null, name: who?.name ?? '', kind });
       setStatus('done'); setMessage('');
     } catch (e) {
@@ -168,7 +192,9 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
   }
 
   const blocked = ready === false;
-  const busy = status === 'uploading';
+  const busy = status === 'uploading' || status === 'compressing';
+  const shrinkable = !!file && canCompress();
+  const willShrink = shrinkable && shrink && file.size > SHRINK_OVER;
   // 명렬표를 못 불러오면(예: DB 업데이트 전) 친구 고르기 없이 예전처럼 내 영상만
   const noRoster = !isPublic && roster !== null && roster.length === 0;
   const emptyPublicRoster = isPublic && roster !== null && roster.length === 0;
@@ -272,6 +298,7 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
                 <button type="button" className={`pill ${mode === 'file' ? 'active' : ''}`} onClick={() => setMode('file')} disabled={busy}>📁 찍어 둔 영상 올리기</button>
               </div>
             )}
+            {canRecord() && mode === 'file' && <p className="muted" style={{ fontSize: 12.5, margin: '-4px 0 8px' }}>💡 「📹 바로 촬영해서 제출」로 찍으면 영상이 작아서(3분에 약 30MB) 훨씬 빨리 올라가요.</p>}
 
             {/* 종류를 바꾸면 찍어 둔 영상이 다른 종류로 올라가지 않게 새로 시작 */}
             {mode === 'live' && <VideoCapture key={`${who.student_id}-${kind}`} submit={submit} maxSeconds={MAX_SECONDS} disabled={blocked} label={capLabel} color={chosen.color} confirmUpload={confirmUpload} />}
@@ -288,20 +315,29 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
                   <input type="file" accept=".mp4,.mov,.m4v,.webm,.mkv,.3gp,application/octet-stream" onChange={(e) => { pickFile(e.target.files?.[0]); e.target.value = ''; }} disabled={busy || blocked} style={{ display: 'none' }} />
                   📂 파일 앱에서 고르기 (위에서 고른 영상이 안 올라갈 때)
                 </label>
-                {file && file.size > 100 * MB && (
+                {file && file.size > SHRINK_OVER && (shrinkable ? (
+                  <label className="checkbox-row" style={{ alignItems: 'flex-start', background: shrink ? '#eef7f0' : '#fff4e0', borderRadius: 12, padding: '8px 10px', margin: '6px 0' }}>
+                    <input type="checkbox" checked={shrink} onChange={(e) => setShrink(e.target.checked)} disabled={busy} />
+                    <span style={{ fontSize: 13 }}>
+                      <b>⚡ 영상 줄여서 올리기 (추천)</b> — 원본이 {Math.round(file.size / MB)}MB 라 그대로 올리면 오래 걸려요. 줄이면 약 1/10 크기가 돼요.
+                      {' '}줄이는 데 <b>영상 길이만큼</b> 걸리고, 그동안 화면을 켜 두세요.
+                    </span>
+                  </label>
+                ) : (
                   <p style={{ color: 'var(--danger)', fontSize: 12.5, fontWeight: 700 }}>
-                    영상이 커요({Math.round(file.size / MB)}MB). 올리는 데 몇 분 걸릴 수 있어요. 와이파이에서 올리는 게 좋아요.
+                    영상이 커요({Math.round(file.size / MB)}MB). 올리는 데 몇 분 걸릴 수 있어요. 다음부터는 「📹 바로 촬영해서 제출」로 찍으면 훨씬 빨라요.
                   </p>
-                )}
+                ))}
                 {fileProblem && <div className="msg msg-error">⚠️ {fileProblem}</div>}
                 {sentWarn && status !== 'done' && <div className="msg msg-error">⚠️ {sentWarn}</div>}
 
+                {shrinkNote && <p className="muted" style={{ fontSize: 12.5, margin: '4px 0' }}>{shrinkNote}</p>}
                 {busy && (
                   <div>
                     <div className="progress-bar"><div style={{ width: `${Math.round(progress * 100)}%` }} /></div>
                     <div style={{ fontSize: 13.5 }}>
-                      {message || '올리는 중'} {Math.round(progress * 100)}%
-                      {file && file.size > 30 * MB ? ` (${Math.round((progress * file.size) / MB)}/${Math.round(file.size / MB)}MB)` : ''}
+                      {status === 'compressing' ? '① 영상 줄이는 중' : (message || '올리는 중')} {Math.round(progress * 100)}%
+                      {status === 'uploading' && !willShrink && file && file.size > 30 * MB ? ` (${Math.round((progress * file.size) / MB)}/${Math.round(file.size / MB)}MB)` : ''}
                     </div>
                     <p className="muted" style={{ fontSize: 12.5 }}>📱 끝날 때까지 <b>이 화면을 켜 둔 채로</b> 기다려 주세요. 다른 앱으로 가거나 화면이 꺼지면 올리기가 멈춰요.</p>
                   </div>
@@ -310,7 +346,7 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
                 {status === 'error' && message && <div className="msg msg-error">⚠️ {message}</div>}
                 {status !== 'done' && (
                   <button type="button" className="btn btn-accent btn-block" onClick={uploadFile} disabled={!file || busy || blocked || !!fileProblem} style={{ background: chosen.color, color: '#fff' }}>
-                    {busy ? '올리는 중...' : `${forFriend || isPublic ? `${who.name} · ` : ''}${chosen.label} 올리기`}
+                    {status === 'compressing' ? '줄이는 중...' : busy ? '올리는 중...' : `${forFriend || isPublic ? `${who.name} · ` : ''}${chosen.label} 올리기`}
                   </button>
                 )}
               </div>
