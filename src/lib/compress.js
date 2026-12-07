@@ -1,5 +1,6 @@
-// 찍어 둔 큰 영상을 올리기 전에 폰 안에서 작게 다시 녹화(캐치볼 compress.js 를 다듬음).
-// 영상을 한 번 재생하면서 캔버스에 그린 것을 녹화하므로 "영상 길이만큼" 시간이 걸린다.
+// 찍어 둔 큰 영상을 올리기 전에 폰 안에서 작게 줄이기.
+// ① shrinkVideo: 먼저 WebCodecs(폰의 영상 칩으로 바로 다시 압축, mediabunny)로 — 영상 길이보다 몇 배 빠름.
+// ② 그게 안 되는 폰이면 compressVideo: 영상을 한 번 재생하면서 캔버스에 그린 것을 녹화 — "영상 길이만큼" 걸림.
 // 폰 카메라 원본(1분 100~450MB) → 긴 변 1280px·1.6Mbps 로 1분 약 12MB. 채점에는 충분한 화질.
 // 일부 폰·브라우저는 실패할 수 있어서, 실패하면 부르는 쪽이 원본을 그대로 올린다.
 
@@ -7,6 +8,7 @@ const MAX_SIDE = 1280;
 const STALL_MS = 10000; // 이만큼 재생이 안 나가면 실패로 봄
 
 export function canCompress() {
+  if (canFastCompress()) return true;
   return typeof MediaRecorder !== 'undefined' && typeof HTMLCanvasElement !== 'undefined' && typeof HTMLCanvasElement.prototype.captureStream === 'function';
 }
 
@@ -112,4 +114,57 @@ export async function compressVideo(file, { maxSide = MAX_SIDE, fps = 30, bitsPe
     video.remove();
     URL.revokeObjectURL(url);
   }
+}
+
+const even = (n) => Math.max(2, Math.round(n / 2) * 2);
+
+export function canFastCompress() {
+  return typeof VideoEncoder !== 'undefined' && typeof VideoDecoder !== 'undefined';
+}
+
+/** WebCodecs 로 다시 압축(실시간보다 빠름). 못 하면 throw. */
+export async function compressFast(file, { maxSide = MAX_SIDE, bitrate = 1_600_000, onProgress, stallMs = 15000 } = {}) {
+  if (!canFastCompress()) throw new Error('이 브라우저는 빠른 줄이기를 지원하지 않아요.');
+  const mb = await import('mediabunny'); // 줄일 때만 내려받음(앱 첫 화면을 무겁게 하지 않게)
+  const input = new mb.Input({ formats: mb.ALL_FORMATS, source: new mb.BlobSource(file) });
+  const output = new mb.Output({ format: new mb.Mp4OutputFormat({ fastStart: 'in-memory' }), target: new mb.BufferTarget() });
+  const conversion = await mb.Conversion.init({
+    input,
+    output,
+    video: (track) => {
+      const w = track.displayWidth, h = track.displayHeight;
+      const k = Math.min(1, maxSide / Math.max(w, h));
+      // 회전 정보는 프레임에 바로 반영(선생님 브라우저마다 회전 처리가 달라 옆으로 누운 영상이 되지 않게)
+      return { width: even(w * k), height: even(h * k), fit: 'fill', codec: 'avc', bitrate, frameRate: 30, forceTranscode: true, allowTransformationMetadata: false };
+    },
+    audio: { discard: true },
+    showWarnings: false,
+  });
+  if (!conversion.isValid) throw new Error('이 영상은 빠른 줄이기를 할 수 없어요: ' + conversion.discardedTracks.map((t) => t.reason).join(', '));
+  let last = 0, lastAt = Date.now();
+  conversion.onProgress = (p) => { if (p > last) { last = p; lastAt = Date.now(); } onProgress?.(p); };
+  const watch = setInterval(() => { if (Date.now() - lastAt > stallMs) conversion.cancel().catch(() => {}); }, 2000);
+  try {
+    await conversion.execute();
+  } finally { clearInterval(watch); }
+  const buf = output.target.buffer;
+  if (!buf || !buf.byteLength) throw new Error('줄인 영상이 비어 있어요.');
+  let duration = null;
+  try { duration = await input.computeDuration(); } catch { /* 몰라도 됨 */ }
+  return { blob: new Blob([buf], { type: 'video/mp4' }), mimeType: 'video/mp4', duration, fast: true };
+}
+
+/** 빠른 방법 → 안 되면 재생하며 녹화 → 그것도 안 되면 throw(부르는 쪽이 원본을 올림) */
+export async function shrinkVideo(file, { onProgress, onMethod } = {}) {
+  if (canFastCompress()) {
+    try {
+      onMethod?.('fast');
+      return await compressFast(file, { onProgress });
+    } catch (e) {
+      console.warn('빠른 줄이기 실패, 재생하며 줄이기로', e);
+    }
+  }
+  onMethod?.('realtime');
+  onProgress?.(0);
+  return await compressVideo(file, { onProgress });
 }

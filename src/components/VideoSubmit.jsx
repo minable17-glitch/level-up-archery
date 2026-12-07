@@ -4,7 +4,7 @@ import { driveReady, FILE_READ_HELP, probeFile, publicReady, studentAuthLost, up
 import { keepAwake } from '../lib/keepAwake';
 import { holdReload } from '../lib/updateGuard';
 import { canRecord } from '../lib/recorder';
-import { canCompress, compressVideo, extForMime } from '../lib/compress';
+import { canCompress, extForMime, shrinkVideo } from '../lib/compress';
 import { VIDEO_KINDS, kindInfo, kindOf } from '../lib/videoKinds';
 import VideoCapture from './VideoCapture';
 
@@ -58,6 +58,7 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
   const [status, setStatus] = useState('idle'); // idle | compressing | uploading | done | error
   const [shrink, setShrink] = useState(true); // 큰 영상은 줄여서 올리기(폰 원본은 1분에 100~450MB라 학교 와이파이에서 오래 걸림)
   const [shrinkNote, setShrinkNote] = useState('');
+  const [shrinkMethod, setShrinkMethod] = useState(''); // fast(폰 영상 칩) | realtime(재생하며 녹화)
   const [message, setMessage] = useState('');
   const [progress, setProgress] = useState(0);
   const pickSeq = useRef(0);
@@ -166,7 +167,7 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
         const release = await keepAwake();
         const releaseReload = holdReload();
         try {
-          const out = await compressVideo(file, { onProgress: setProgress });
+          const out = await shrinkVideo(file, { onProgress: setProgress, onMethod: setShrinkMethod });
           if (out.blob.size < file.size) {
             blob = out.blob;
             fileName = file.name.replace(/\.[^.]+$/, '') + '.' + extForMime(out.mimeType);
@@ -319,8 +320,8 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
                   <label className="checkbox-row" style={{ alignItems: 'flex-start', background: shrink ? '#eef7f0' : '#fff4e0', borderRadius: 12, padding: '8px 10px', margin: '6px 0' }}>
                     <input type="checkbox" checked={shrink} onChange={(e) => setShrink(e.target.checked)} disabled={busy} />
                     <span style={{ fontSize: 13 }}>
-                      <b>⚡ 영상 줄여서 올리기 (추천)</b> — 원본이 {Math.round(file.size / MB)}MB 라 그대로 올리면 오래 걸려요. 줄이면 약 1/10 크기가 돼요.
-                      {' '}줄이는 데 <b>영상 길이만큼</b> 걸리고, 그동안 화면을 켜 두세요.
+                      <b>⚡ 영상 줄여서 올리기 (추천)</b> — 원본이 {Math.round(file.size / MB)}MB 라 그대로 올리면 오래 걸려요. 줄이면 약 1/10 크기가 돼서 훨씬 빨리 올라가요.
+                      {' '}줄이는 동안 <b>화면을 켜 두세요.</b>
                     </span>
                   </label>
                 ) : (
@@ -336,7 +337,7 @@ export default function VideoSubmit({ preview = false, previewClassId = null, pu
                   <div>
                     <div className="progress-bar"><div style={{ width: `${Math.round(progress * 100)}%` }} /></div>
                     <div style={{ fontSize: 13.5 }}>
-                      {status === 'compressing' ? '① 영상 줄이는 중' : (message || '올리는 중')} {Math.round(progress * 100)}%
+                      {status === 'compressing' ? `① 영상 줄이는 중${shrinkMethod === 'realtime' ? ' (영상 길이만큼 걸려요)' : ''}` : `② ${message || '올리는 중'}`} {Math.round(progress * 100)}%
                       {status === 'uploading' && !willShrink && file && file.size > 30 * MB ? ` (${Math.round((progress * file.size) / MB)}/${Math.round(file.size / MB)}MB)` : ''}
                     </div>
                     <p className="muted" style={{ fontSize: 12.5 }}>📱 끝날 때까지 <b>이 화면을 켜 둔 채로</b> 기다려 주세요. 다른 앱으로 가거나 화면이 꺼지면 올리기가 멈춰요.</p>
