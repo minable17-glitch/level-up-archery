@@ -1584,3 +1584,110 @@ begin
 end;
 $$;
 grant execute on function admin_merge_students(uuid, uuid) to anon, authenticated;
+
+-- ── 명렬표로 반 명단 정리 (다른 반 코드로 로그인해 엉뚱한 반에 들어간 학생 등) ─────────
+-- admin_merge_students 를 다시 만듦(시그니처 같음): 다른 반 사이에서도 합칠 수 있고(같은 선생님 반끼리),
+-- 옮긴 기록의 반 정보도 into 학생 반으로 고친다.
+create or replace function admin_merge_students(p_from uuid, p_into uuid)
+returns int
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_from students%rowtype;
+  v_into students%rowtype;
+  v_cls classes%rowtype;
+  v_moved int := 0;
+  n int;
+begin
+  if p_from = p_into then raise exception '같은 학생이에요'; end if;
+  perform assert_student_owner(p_from);
+  perform assert_student_owner(p_into);
+  select * into v_from from students where id = p_from;
+  select * into v_into from students where id = p_into;
+  select * into v_cls from classes where id = v_into.class_id;
+
+  update video_submissions set student_id = p_into, student_number = v_into.student_number, student_name = v_into.name,
+    class_id = v_cls.id, class_name = v_cls.name where student_id = p_from;
+  get diagnostics n = row_count; v_moved := v_moved + n;
+  update video_submissions set submitted_by = p_into where submitted_by = p_from;
+  update assessment_results set student_id = p_into, class_id = v_cls.id, student_number = v_into.student_number, student_name = v_into.name where student_id = p_from;
+  get diagnostics n = row_count; v_moved := v_moved + n;
+  update shooting_logs l set student_id = p_into, class_id = v_cls.id, class_name = v_cls.name, student_number = v_into.student_number, student_name = v_into.name
+    where l.student_id = p_from and not exists (select 1 from shooting_logs x where x.student_id = p_into and x.day_id = l.day_id);
+  get diagnostics n = row_count; v_moved := v_moved + n;
+  update reflections r set student_id = p_into, class_id = v_cls.id, class_name = v_cls.name, student_number = v_into.student_number, student_name = v_into.name
+    where r.student_id = p_from and not exists (select 1 from reflections x where x.student_id = p_into and x.day_id = r.day_id);
+  get diagnostics n = row_count; v_moved := v_moved + n;
+  update reflection_answers a set student_id = p_into, class_id = v_cls.id, class_name = v_cls.name, student_number = v_into.student_number, student_name = v_into.name
+    where a.student_id = p_from and not exists (select 1 from reflection_answers x where x.student_id = p_into and x.question_id = a.question_id);
+  get diagnostics n = row_count; v_moved := v_moved + n;
+  update archery_grades set student_id = p_into, class_id = v_cls.id, student_number = v_into.student_number, student_name = v_into.name
+    where student_id = p_from and not exists (select 1 from archery_grades where student_id = p_into);
+  update equipment set student_id = p_into where student_id = p_from and not exists (select 1 from equipment where student_id = p_into);
+
+  update students set
+    auth_user_id = coalesce(v_into.auth_user_id, v_from.auth_user_id),
+    pin_hash = coalesce(v_into.pin_hash, v_from.pin_hash)
+  where id = p_into;
+  delete from students where id = p_from; -- 남은(겹친) 기록은 함께 지워짐
+  return v_moved;
+end;
+$$;
+grant execute on function admin_merge_students(uuid, uuid) to anon, authenticated;
+
+-- 학생을 명렬표의 반·학번으로: 그 반에 같은 학번·이름 학생이 있으면 그 학생으로 합치고, 없으면 옮긴다.
+create or replace function admin_move_student(p_student uuid, p_target_class uuid, p_number text)
+returns text
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_s students%rowtype;
+  v_cls classes%rowtype;
+  v_into uuid;
+begin
+  perform assert_student_owner(p_student);
+  perform assert_class_owner(p_target_class);
+  if coalesce(trim(p_number), '') !~ '^[0-9]{1,10}$' then raise exception '학번이 올바르지 않아요'; end if;
+  select * into v_s from students where id = p_student;
+  select * into v_cls from classes where id = p_target_class;
+  select id into v_into from students
+    where class_id = p_target_class and student_number = trim(p_number) and name = v_s.name and id <> p_student limit 1;
+  if v_into is not null then
+    perform admin_merge_students(p_student, v_into);
+    return 'merged';
+  end if;
+  update students set class_id = p_target_class, student_number = trim(p_number) where id = p_student;
+  update video_submissions set class_id = v_cls.id, class_name = v_cls.name, student_number = trim(p_number) where student_id = p_student;
+  update assessment_results set class_id = v_cls.id, student_number = trim(p_number) where student_id = p_student;
+  update shooting_logs set class_id = v_cls.id, class_name = v_cls.name, student_number = trim(p_number) where student_id = p_student;
+  update reflections set class_id = v_cls.id, class_name = v_cls.name, student_number = trim(p_number) where student_id = p_student;
+  update reflection_answers set class_id = v_cls.id, class_name = v_cls.name, student_number = trim(p_number) where student_id = p_student;
+  update archery_grades set class_id = v_cls.id, student_number = trim(p_number) where student_id = p_student;
+  return 'moved';
+end;
+$$;
+grant execute on function admin_move_student(uuid, uuid, text) to anon, authenticated;
+
+-- 명렬표에 없는 학생 지우기(기록·영상 기록도 함께 지워짐 — 드라이브 영상 파일은 남음)
+create or replace function admin_delete_student(p_student uuid)
+returns void
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform assert_student_owner(p_student);
+  delete from students where id = p_student;
+end;
+$$;
+grant execute on function admin_delete_student(uuid) to anon, authenticated;
+
+-- 선생님 반 전체 학생 한 번에(명렬표 맞추기 화면용): 반·학번·이름 + 영상·기록 수
+create or replace function admin_list_my_students()
+returns table(student_id uuid, class_id uuid, class_name text, student_number text, name text, has_login boolean, video_count bigint, log_count bigint)
+language sql security definer set search_path = public, extensions as $$
+  select s.id, c.id, c.name, s.student_number, s.name, s.pin_hash is not null,
+    (select count(*) from video_submissions v where v.student_id = s.id),
+    (select count(*) from shooting_logs l where l.student_id = s.id)
+  from students s
+  join classes c on c.id = s.class_id
+  join teachers t on t.id = c.teacher_id
+  where t.auth_user_id = auth.uid()
+  order by c.name, s.student_number, s.name;
+$$;
+grant execute on function admin_list_my_students() to anon, authenticated;

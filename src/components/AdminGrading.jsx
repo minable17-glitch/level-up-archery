@@ -6,10 +6,17 @@ import {
 import { VIDEO_KINDS, kindOf } from '../lib/videoKinds';
 import DriveConnect from './DriveConnect';
 import VideoReview from './VideoReview';
+import ShotMarker from './ShotMarker';
 import { scoreAccuracy, scorePosture, scoreReflection, buildGradesCsv } from '../lib/archeryScore';
 
 const SHOT_COUNT = 8;
 const NO_SHOTS = Array(SHOT_COUNT).fill(false);
+const EMPTY_MARKS = Array(SHOT_COUNT).fill(null); // 아직 안 쏜(입력 안 한) 발
+const FOCUS = [
+  { key: 'all', label: '전체 채점' },
+  { key: 'record', label: '🎯 정확도(기록 영상)' },
+  { key: 'posture', label: '🧍 자세(자세평가 영상)' },
+];
 
 const DEFAULT_GRADE = {
   hits: 0, shots: NO_SHOTS, accAbsent: false,
@@ -55,7 +62,8 @@ function Segmented({ value, onChange }) {
   );
 }
 
-function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, onBack, onNext, students = [], onChangeVideo = null }) {
+// focus: all | record(정확도만, 기록 영상) | posture(자세만, 자세평가 영상)
+function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, onBack, onNext, students = [], onChangeVideo = null, focus = 'all' }) {
   const [g, setG] = useState(initialGrade);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -66,10 +74,12 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
     setG((cur) => ({ ...cur, ...patch }));
   }
 
-  function toggleShot(i) {
-    const shots = g.shots.map((hit, idx) => (idx === i ? !hit : hit));
-    set({ shots, hits: shots.filter(Boolean).length });
+  function setMarks(marks) {
+    set({ shots: marks, hits: marks.filter((x) => x === true).length });
   }
+  const showAcc = focus !== 'posture';
+  const showPos = focus !== 'record';
+  const showRef = focus === 'all';
 
   const accuracy = scoreAccuracy(g.hits, g.accAbsent);
   const posture = scorePosture(g.stance, g.draw, g.anchor, g.posAbsent);
@@ -77,12 +87,15 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
   const total = accuracy + posture + reflection;
 
   async function handleSave(goNext) {
+    const empty = g.shots.filter((x) => x == null).length;
+    if (showAcc && !g.accAbsent && empty > 0 && !window.confirm(`아직 ${empty}발을 입력하지 않았어요. 입력 안 한 발은 불발로 저장할까요?`)) return;
     setSaving(true);
     setError('');
     try {
-      await adminUpsertArcheryGrade(student.student_id, g);
+      const filled = { ...g, shots: g.shots.map((x) => x === true) };
+      await adminUpsertArcheryGrade(student.student_id, filled);
       setSaved(true);
-      onSaved(student.student_id, g);
+      onSaved(student.student_id, filled);
       if (goNext) onNext();
     } catch (err) {
       setError(err.message || '저장에 실패했어요.');
@@ -100,9 +113,10 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
         </h2>
       </div>
 
-      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} students={students} onChanged={onChangeVideo} />}
+      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} students={students} onChanged={onChangeVideo} initialKind={focus === 'all' ? null : focus} />}
+      {videos.length === 0 && focus !== 'all' && <div className="card muted">이 학생은 아직 영상을 내지 않았어요.</div>}
 
-      <div className="card">
+      {showAcc && <div className="card">
         <h2>① 슈팅 정확도 <span className="muted" style={{ fontWeight: 400, fontSize: 13 }}>— {accuracy} / 10점</span></h2>
         <label className="checkbox-row">
           <input type="checkbox" checked={g.accAbsent} onChange={(e) => set({ accAbsent: e.target.checked })} />
@@ -110,35 +124,12 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
         </label>
         {!g.accAbsent && (
           <div style={{ marginTop: 8 }}>
-            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <span>누를 때마다 명중 ↔ 불발</span>
-              <b>명중 {g.hits} / {SHOT_COUNT}발</b>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
-              {g.shots.map((hit, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  aria-pressed={hit}
-                  aria-label={`${i + 1}번 ${hit ? '명중' : '불발'}`}
-                  onClick={() => toggleShot(i)}
-                  style={{
-                    padding: '10px 0', borderRadius: 12, cursor: 'pointer', lineHeight: 1.3,
-                    border: `2px solid ${hit ? '#2f7a4f' : '#d9d6cc'}`,
-                    background: hit ? '#e5f3ec' : '#f4f2ec',
-                    color: hit ? '#2f7a4f' : '#8a8f87',
-                  }}
-                >
-                  <div style={{ fontSize: 12 }}>{i + 1}번</div>
-                  <div style={{ fontWeight: 700, fontSize: 15 }}>{hit ? '명중' : '불발'}</div>
-                </button>
-              ))}
-            </div>
+            <ShotMarker marks={g.shots} onChange={setMarks} />
           </div>
         )}
-      </div>
+      </div>}
 
-      <div className="card">
+      {showPos && <div className="card">
         <h2>② 슈팅 자세 <span className="muted" style={{ fontWeight: 400, fontSize: 13 }}>— {posture} / 5점</span></h2>
         <label className="checkbox-row">
           <input type="checkbox" checked={g.posAbsent} onChange={(e) => set({ posAbsent: e.target.checked })} />
@@ -160,9 +151,9 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
             </label>
           </div>
         )}
-      </div>
+      </div>}
 
-      <div className="card">
+      {showRef && <div className="card">
         <h2>③ 성찰 기록 <span className="muted" style={{ fontWeight: 400, fontSize: 13 }}>— {reflection} / 5점</span></h2>
         <p className="muted" style={{ marginTop: 0, fontSize: 12.5 }}>학기 말에 종합해서 1회만 입력하세요(매 차시 기록 횟수 자체는 점수화하지 않음).</p>
         <label className="checkbox-row">
@@ -185,11 +176,11 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
             </div>
           </div>
         )}
-      </div>
+      </div>}
 
       <div className="card">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-          <h2 style={{ margin: 0 }}>총점</h2>
+          <h2 style={{ margin: 0 }}>{focus === 'record' ? `정확도 ${accuracy} / 10 · 총점` : focus === 'posture' ? `자세 ${posture} / 5 · 총점` : '총점'}</h2>
           <b style={{ fontSize: 22 }}>{total} / 20</b>
         </div>
         {error && <div className="msg msg-error" style={{ marginTop: 10 }}>{error}</div>}
@@ -210,6 +201,8 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
 }
 
 export default function AdminGrading({ classId }) {
+  const [focus, setFocus] = useState(() => { try { return localStorage.getItem('archery_grading_focus') || 'all'; } catch { return 'all'; } });
+  const pickFocus = (f) => { setFocus(f); try { localStorage.setItem('archery_grading_focus', f); } catch { /* 무시 */ } };
   const [students, setStudents] = useState([]);
   const [gradesByStudent, setGradesByStudent] = useState({});
   const [loading, setLoading] = useState(true);
@@ -263,9 +256,10 @@ export default function AdminGrading({ classId }) {
   const videosByStudent = {};
   for (const v of videos) (videosByStudent[v.student_id] ||= []).push(v);
 
-  // 다음 학생: 지금 학생 뒤에서 "영상은 냈는데 아직 채점 안 한" 학생을 먼저, 없으면 바로 다음 학생
+  // 다음 학생: 전체 채점이면 "영상은 냈는데 아직 채점 안 한" 학생, 정확도/자세만이면 그 영상을 낸 다음 학생
   function nextStudentAfter(studentId) {
     const after = students.slice(students.findIndex((s) => s.student_id === studentId) + 1);
+    if (focus !== 'all') return after.find((s) => (videosByStudent[s.student_id] || []).some((v) => kindOf(v) === focus)) || after[0] || null;
     return after.find((s) => videosByStudent[s.student_id]?.length && !gradesByStudent[s.student_id]) || after[0] || null;
   }
 
@@ -278,14 +272,14 @@ export default function AdminGrading({ classId }) {
     }
     // 아직 채점 안 한 학생이면, 카메라 자동판정(수행평가 탭)에 기록된 첫 8발의
     // 명중/불발을 순서대로 미리 채워준다(없으면 전부 불발로 시작).
-    let shots = NO_SHOTS;
+    let shots = EMPTY_MARKS; // 아직 안 쏜 발은 비워 두고 ⭕/❌ 로 1번부터 차례로 입력
     try {
       const auto = await adminListAssessmentResults(student.student_id); // 오래된 순
-      shots = NO_SHOTS.map((_, i) => !!auto[i]?.passed);
+      shots = EMPTY_MARKS.map((_, i) => (auto[i] ? !!auto[i].passed : null));
     } catch {
       // 자동판정 기록을 못 가져와도 전부 불발로 시작하면 되니 조용히 무시
     }
-    setInitialGrade({ ...DEFAULT_GRADE, shots, hits: shots.filter(Boolean).length });
+    setInitialGrade({ ...DEFAULT_GRADE, shots, hits: shots.filter((x) => x === true).length });
   }
 
   function handleSaved(studentId, g) {
@@ -342,6 +336,7 @@ export default function AdminGrading({ classId }) {
         onDeleteVideo={(id) => setVideos((prev) => prev.filter((v) => v.id !== id))}
         students={students}
         onChangeVideo={(row) => setVideos((prev) => prev.map((v) => (v.id === row.id ? { ...v, ...row } : v)))}
+        focus={focus}
         onSaved={handleSaved}
         onBack={() => { setSelectedStudent(null); setInitialGrade(null); }}
         onNext={next ? () => { setInitialGrade(null); openStudent(next); window.scrollTo(0, 0); } : null}
@@ -355,6 +350,16 @@ export default function AdminGrading({ classId }) {
     {videosError && <div className="msg msg-error">영상 목록을 불러오지 못했어요({videosError}). 영상 제출용 SQL을 아직 실행하지 않았다면 실행해 주세요. 채점은 그대로 할 수 있어요.</div>}
     <div className="card">
       <h2>📝 수행평가 채점 (정확도10 + 자세5 + 성찰5 = 20점)</h2>
+      <div className="pill-row">
+        {FOCUS.map((f) => (
+          <button key={f.key} type="button" className={`pill ${focus === f.key ? 'active' : ''}`} onClick={() => pickFocus(f.key)}>{f.label}</button>
+        ))}
+      </div>
+      {focus !== 'all' && (
+        <p className="muted" style={{ marginTop: 0, fontSize: 12.5 }}>
+          {focus === 'record' ? '🎯 기록 영상을 보면서 정확도(O/X)만 채점해요.' : '🧍 자세평가 영상을 보면서 자세만 채점해요.'} 「저장하고 다음 학생」은 그 영상을 낸 다음 학생으로 가요.
+        </p>
+      )}
       <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>학생을 눌러 채점하세요. 저장은 학생별로 덮어쓰기 돼요(다시 열어서 고칠 수 있어요).</p>
       <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
         <span className="muted" style={{ fontSize: 12.5 }}>
@@ -367,21 +372,21 @@ export default function AdminGrading({ classId }) {
         <>
           <div className="scroll-x">
             <table className="admin-table">
-              <thead><tr><th>학번</th><th>이름</th><th>영상</th><th>정확도</th><th>자세</th><th>성찰</th><th>총점</th></tr></thead>
+              <thead><tr><th>학번</th><th>이름</th><th>영상</th>{focus !== 'posture' && <th>정확도</th>}{focus !== 'record' && <th>자세</th>}{focus === 'all' && <th>성찰</th>}<th>총점</th></tr></thead>
               <tbody>
                 {students.map((s) => {
                   const grade = gradesByStudent[s.student_id];
                   const theirs = videosByStudent[s.student_id] || [];
                   // 종류별 개수(같은 종류를 두 번 낸 학생은 숫자로 — 잘못 낸 영상이 섞였는지 보기 쉽게)
-                  const kindsIn = VIDEO_KINDS.map((k) => { const n = theirs.filter((v) => kindOf(v) === k.key).length; return n ? `${k.icon}${n > 1 ? n : ''}` : ''; }).join('');
+                  const kindsIn = VIDEO_KINDS.filter((k) => focus === 'all' || k.key === focus).map((k) => { const n = theirs.filter((v) => kindOf(v) === k.key).length; return n ? `${k.icon}${n > 1 ? n : ''}` : ''; }).join('');
                   return (
                     <tr key={s.student_id} onClick={() => openStudent(s)} style={{ cursor: 'pointer' }}>
                       <td>{s.student_number}</td>
                       <td style={{ textDecoration: 'underline' }}>{s.name}</td>
                       <td title="🧍 자세평가 영상 · 🎯 기록 영상 (숫자는 낸 개수)">{kindsIn || '-'}</td>
-                      <td>{grade ? grade.accuracy_score : '-'}</td>
-                      <td>{grade ? grade.posture_score : '-'}</td>
-                      <td>{grade ? grade.reflection_score : '-'}</td>
+                      {focus !== 'posture' && <td>{grade ? `${grade.accuracy_score}${Array.isArray(grade.shots) ? ` (${grade.shots.map((x) => (x ? 'O' : 'X')).join('')})` : ''}` : '-'}</td>}
+                      {focus !== 'record' && <td>{grade ? grade.posture_score : '-'}</td>}
+                      {focus === 'all' && <td>{grade ? grade.reflection_score : '-'}</td>}
                       <td><b>{grade ? grade.total_score : '-'}</b></td>
                     </tr>
                   );

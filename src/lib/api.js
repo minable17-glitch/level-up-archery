@@ -464,6 +464,22 @@ export async function adminMergeStudents(fromId, intoId) {
   return data ?? 0;
 }
 
+// 명렬표로 반 명단 정리: 내 반 전체 학생 / 학생을 다른 반·학번으로(같은 학생이 있으면 합침) / 지우기
+export async function adminListMyStudents() {
+  const { data, error } = await supabase.rpc('admin_list_my_students');
+  if (error) throw error;
+  return data || [];
+}
+export async function adminMoveStudent(studentId, targetClassId, number) {
+  const { data, error } = await supabase.rpc('admin_move_student', { p_student: studentId, p_target_class: targetClassId, p_number: number });
+  if (error) throw error;
+  return data;
+}
+export async function adminDeleteStudent(studentId) {
+  const { error } = await supabase.rpc('admin_delete_student', { p_student: studentId });
+  if (error) throw error;
+}
+
 export async function adminListVideoSubmissions(classId) {
   const { data, error } = await supabase.rpc('admin_list_video_submissions', { p_class_id: classId });
   if (error) throw error;

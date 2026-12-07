@@ -69,9 +69,9 @@ function DrivePlayer({ fileId }) {
 }
 
 // 선생님 채점 화면 위쪽: 학생이 낸 영상 보기·지우기(자세평가 영상 / 기록 영상 따로). videos 는 최신순.
-export default function VideoReview({ videos, onDeleted, students = [], onChanged = null }) {
+export default function VideoReview({ videos, onDeleted, students = [], onChanged = null, initialKind = null }) {
   // 채점 순서(① 정확도 → ② 자세)에 맞춰 기록 영상부터, 없으면 자세평가 영상부터
-  const [kind, setKind] = useState(() => (videos.some((v) => kindOf(v) === 'record') ? 'record' : 'posture'));
+  const [kind, setKind] = useState(() => initialKind || (videos.some((v) => kindOf(v) === 'record') ? 'record' : 'posture'));
   const [selectedId, setSelectedId] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [fixing, setFixing] = useState('');

@@ -13,6 +13,7 @@ import AdminAssessment from './AdminAssessment';
 import AdminGrading from './AdminGrading';
 import StudentPreview from './StudentPreview';
 import VideoEntryCard from './VideoEntryCard';
+import RosterCleanup from './RosterCleanup';
 import { TargetIcon, ChevronIcon } from './icons';
 
 const SUB_TABS = [
@@ -344,6 +345,8 @@ function ClassPicker({ onSelect, onLogout, notice, onOpenVideo }) {
           ))}
         </div>
 
+        {classes.length > 0 && <RosterCleanup classes={classes} />}
+
         <div className="card">
           <h2>새 학급 만들기</h2>
           <form onSubmit={handleCreate}>
@@ -426,6 +429,15 @@ export default function AdminTab({ onExit, onOpenVideo }) {
   const [subTab, setSubTab] = useState('records');
   const [studentPreview, setStudentPreview] = useState(false);
   const [driveNotice] = useState(readDriveNotice);
+  // 반 바꾸기(머리글): 학급 목록으로 돌아가지 않고 같은 탭 그대로 다른 반으로
+  const [myClasses, setMyClasses] = useState([]);
+  const selectedId = selectedClass?.id ?? null;
+  useEffect(() => {
+    if (!selectedId) return undefined;
+    let cancelled = false;
+    getMyClasses().then((rows) => { if (!cancelled) setMyClasses(rows); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [selectedId]);
   useEffect(() => {
     // 새로고침해도 안내가 다시 뜨지 않게 주소에서 지움
     const url = new URL(window.location.href);
@@ -456,7 +468,19 @@ export default function AdminTab({ onExit, onOpenVideo }) {
   return (
     <div className="app-shell">
       <div className="app-header">
-        <div className="brand-row"><TargetIcon size={20} /><h1>{selectedClass.name}</h1></div>
+        <div className="brand-row">
+          <TargetIcon size={20} />
+          {myClasses.length > 1 ? (
+            <select
+              aria-label="반 바꾸기"
+              value={selectedClass.id}
+              onChange={(e) => { const c = myClasses.find((x) => x.id === e.target.value); if (c) { setSelectedClass(c); window.scrollTo(0, 0); } }}
+              style={{ background: 'transparent', color: '#fff', border: '1px solid rgba(255,255,255,0.45)', borderRadius: 10, fontSize: 18, fontWeight: 800, padding: '2px 6px' }}
+            >
+              {myClasses.map((c) => <option key={c.id} value={c.id} style={{ color: '#000' }}>{c.name}</option>)}
+            </select>
+          ) : <h1>{selectedClass.name}</h1>}
+        </div>
         <div className="row" style={{ alignItems: 'center', gap: 8, marginTop: 4 }}>
           <ClassCodeEditor
             classId={selectedClass.id}
@@ -493,10 +517,10 @@ export default function AdminTab({ onExit, onOpenVideo }) {
           </div>
         </div>
 
-        {subTab === 'records' && <AdminRecords classId={selectedClass.id} className={selectedClass.name} />}
-        {subTab === 'days' && <AdminDayManager classId={selectedClass.id} />}
-        {subTab === 'assess' && <AdminAssessment classId={selectedClass.id} />}
-        {subTab === 'grading' && <AdminGrading classId={selectedClass.id} />}
+        {subTab === 'records' && <AdminRecords key={selectedClass.id} classId={selectedClass.id} className={selectedClass.name} />}
+        {subTab === 'days' && <AdminDayManager key={selectedClass.id} classId={selectedClass.id} />}
+        {subTab === 'assess' && <AdminAssessment key={selectedClass.id} classId={selectedClass.id} />}
+        {subTab === 'grading' && <AdminGrading key={selectedClass.id} classId={selectedClass.id} />}
 
         <div className="center" style={{ marginTop: 8 }}>
           <button className="btn btn-outline" type="button" onClick={handleLogout}>로그아웃</button>
