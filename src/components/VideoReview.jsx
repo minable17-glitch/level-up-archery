@@ -69,7 +69,7 @@ function DrivePlayer({ fileId, compact = false }) {
 }
 
 // 선생님 채점 화면 위쪽: 학생이 낸 영상 보기·지우기(자세평가 영상 / 기록 영상 따로). videos 는 최신순.
-export default function VideoReview({ videos, onDeleted, students = [], onChanged = null, initialKind = null, compactVideo = false }) {
+export default function VideoReview({ videos, onDeleted, students = [], onChanged = null, initialKind = null, compactVideo = false, onKindChange = null }) {
   // 채점 순서(① 정확도 → ② 자세)에 맞춰 기록 영상부터, 없으면 자세평가 영상부터
   const [kind, setKind] = useState(() => initialKind || (videos.some((v) => kindOf(v) === 'record') ? 'record' : 'posture'));
   const [selectedId, setSelectedId] = useState(null);
@@ -103,7 +103,7 @@ export default function VideoReview({ videos, onDeleted, students = [], onChange
       const row = await fixVideo(selected.id, change);
       if (row) {
         onChanged?.(row);
-        if (change.kind) setKind(row.kind);
+        if (change.kind) { setKind(row.kind); onKindChange?.(row.kind); }
         setSelectedId(null);
         setMoveOpen(false);
       }
@@ -122,7 +122,7 @@ export default function VideoReview({ videos, onDeleted, students = [], onChange
       </div>
       <div className="pill-row">
         {VIDEO_KINDS.map((k) => (
-          <button key={k.key} type="button" className={`pill ${kind === k.key ? 'active' : ''}`} onClick={() => { setKind(k.key); setSelectedId(null); }}>
+          <button key={k.key} type="button" className={`pill ${kind === k.key ? 'active' : ''}`} onClick={() => { setKind(k.key); setSelectedId(null); onKindChange?.(k.key); }}>
             {k.icon} {k.label} ({videos.filter((v) => kindOf(v) === k.key).length})
           </button>
         ))}

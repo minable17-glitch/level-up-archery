@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   adminListStudents, adminListArcheryGrades, adminUpsertArcheryGrade,
   adminListAssessmentResults, adminListVideoSubmissions,
@@ -7,6 +7,7 @@ import { VIDEO_KINDS, kindOf } from '../lib/videoKinds';
 import DriveConnect from './DriveConnect';
 import VideoReview from './VideoReview';
 import ShotMarker from './ShotMarker';
+import PostureToggles from './PostureToggles';
 import { scoreAccuracy, scorePosture, scoreReflection, buildGradesCsv } from '../lib/archeryScore';
 
 const SHOT_COUNT = 8;
@@ -26,7 +27,8 @@ const DEFAULT_GRADE = {
 
 // 발별 기록이 없던 예전 저장값은 명중 발수만큼 앞에서부터 명중으로 채워 보여준다.
 function shotsFromRow(row) {
-  if (Array.isArray(row.shots) && row.shots.length === SHOT_COUNT) return row.shots.map(Boolean);
+  // 아직 입력 안 한 발(null)은 비워 둔 채로 다시 보여 줌(자동 저장된 중간 상태)
+  if (Array.isArray(row.shots) && row.shots.length === SHOT_COUNT) return row.shots.map((x) => (x == null ? null : !!x));
   return NO_SHOTS.map((_, i) => i < row.hits);
 }
 
@@ -68,11 +70,41 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+  const [auto, setAuto] = useState(''); // 자동 저장 상태: '' | saving | saved | error
+  // 바꿀 때마다 잠깐 뒤 자동 저장(아직 안 누른 발은 빈칸 그대로). 화면을 떠날 때 남은 것도 저장.
+  const pendingRef = useRef(null);
+  const timerRef = useRef(null);
+  const studentId = student.student_id;
+  async function flushAuto() {
+    clearTimeout(timerRef.current);
+    const snap = pendingRef.current;
+    if (!snap) return;
+    pendingRef.current = null;
+    setAuto('saving');
+    try {
+      await adminUpsertArcheryGrade(studentId, snap);
+      onSaved(studentId, snap);
+      setAuto('saved');
+    } catch (e) {
+      setAuto('error');
+      setError(e?.message || '자동 저장에 실패했어요.');
+    }
+  }
+  useEffect(() => () => { if (pendingRef.current) { clearTimeout(timerRef.current); const snap = pendingRef.current; pendingRef.current = null; adminUpsertArcheryGrade(studentId, snap).then(() => onSaved(studentId, snap)).catch(() => {}); } }, [studentId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function set(patch) {
     setSaved(false);
-    setG((cur) => ({ ...cur, ...patch }));
+    setG((cur) => {
+      const next = { ...cur, ...patch };
+      pendingRef.current = next;
+      clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(flushAuto, 700);
+      return next;
+    });
   }
+  function togglePosture(key) { set({ [key]: !g[key] }); }
+  // 지금 보고 있는 영상 종류에 따라 아래 입력판을 O/X ↔ 자세로
+  const [viewKind, setViewKind] = useState(() => (focus !== 'all' ? focus : (videos.some((v) => kindOf(v) === 'record') || !videos.length ? 'record' : 'posture')));
 
   function setMarks(marks) {
     set({ shots: marks, hits: marks.filter((x) => x === true).length });
@@ -80,6 +112,9 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
   const showAcc = focus !== 'posture';
   const showPos = focus !== 'record';
   const showRef = focus === 'all';
+  const accDock = showAcc && !g.accAbsent;
+  const posDock = showPos && !g.posAbsent;
+  const dock = viewKind === 'posture' ? (posDock ? 'pos' : accDock ? 'acc' : null) : (accDock ? 'acc' : posDock ? 'pos' : null);
 
   const accuracy = scoreAccuracy(g.hits, g.accAbsent);
   const posture = scorePosture(g.stance, g.draw, g.anchor, g.posAbsent);
@@ -89,6 +124,8 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
   async function handleSave(goNext) {
     const empty = g.shots.filter((x) => x == null).length;
     if (showAcc && !g.accAbsent && empty > 0 && !window.confirm(`아직 ${empty}발을 입력하지 않았어요. 입력 안 한 발은 불발로 저장할까요?`)) return;
+    clearTimeout(timerRef.current);
+    pendingRef.current = null;
     setSaving(true);
     setError('');
     try {
@@ -113,7 +150,7 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
         </h2>
       </div>
 
-      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} students={students} onChanged={onChangeVideo} initialKind={focus === 'all' ? null : focus} compactVideo={showAcc} />}
+      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} students={students} onChanged={onChangeVideo} initialKind={focus === 'all' ? null : focus} compactVideo onKindChange={setViewKind} />}
       {videos.length === 0 && focus !== 'all' && <div className="card muted">이 학생은 아직 영상을 내지 않았어요.</div>}
 
       {showAcc && <div className="card">
@@ -125,18 +162,31 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
         {!g.accAbsent && (
           <p style={{ margin: '8px 0 0', fontSize: 14 }}>
             명중 <b>{g.hits}</b> / {SHOT_COUNT}발 · <span style={{ letterSpacing: 2, fontWeight: 800 }}>{g.shots.map((x) => (x === true ? 'O' : x === false ? 'X' : '·')).join('')}</span>
-            <span className="muted" style={{ display: 'block', fontSize: 12.5 }}>👇 화면 아래 O/X 를 영상 보면서 누르세요. (컴퓨터: O·X 키, 스페이스=재생/멈춤, ←/→=5초)</span>
+            <span className="muted" style={{ display: 'block', fontSize: 12.5 }}>{dock === 'acc' ? '👇 화면 아래 O/X 를 영상 보면서 누르세요. (컴퓨터: O·X 키, 스페이스=재생/멈춤, ←/→=5초)' : '🎯 기록 영상 탭을 누르면 아래에 O/X 입력판이 나와요.'}</span>
           </p>
         )}
       </div>}
-      {showAcc && !g.accAbsent && (
+      {dock && (
         <div className="shot-dock">
-          <ShotMarker marks={g.shots} onChange={setMarks} compact />
-          {g.shots.every((x) => x != null) && (
-            <button className="btn btn-accent btn-block" type="button" onClick={() => handleSave(!!onNext)} disabled={saving} style={{ marginTop: 8, padding: '10px 0' }}>
-              {saving ? '저장 중...' : onNext ? '저장하고 다음 학생 ▶' : '저장'}
-            </button>
+          {dock === 'acc' ? <ShotMarker marks={g.shots} onChange={setMarks} compact /> : (
+            <>
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, fontSize: 14 }}>
+                <b style={{ color: 'var(--primary)' }}>🧍 자세 — 충족한 항목을 누르세요</b>
+                <b>자세 {posture} / 5</b>
+              </div>
+              <PostureToggles g={g} onToggle={togglePosture} compact keys />
+            </>
           )}
+          <div className="row" style={{ alignItems: 'center', gap: 8, marginTop: 8 }}>
+            <span className="muted" style={{ fontSize: 12, flex: 1 }}>
+              {auto === 'saving' ? '저장 중…' : auto === 'saved' ? '✓ 자동 저장됨' : auto === 'error' ? '⚠️ 자동 저장 실패' : '누르면 자동 저장돼요'}
+            </span>
+            {onNext && (dock === 'pos' || g.shots.every((x) => x != null)) && (
+              <button className="btn btn-accent" type="button" onClick={async () => { await flushAuto(); onNext(); }} style={{ padding: '8px 14px' }}>
+                다음 학생 ▶
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -147,19 +197,10 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
           자율적 미참여 (기본점수 2점)
         </label>
         {!g.posAbsent && (
-          <div style={{ marginTop: 4 }}>
-            <label className="checkbox-row">
-              <input type="checkbox" checked={g.stance} onChange={(e) => set({ stance: e.target.checked })} />
-              스탠스 — 발의 균형이 안정적인가
-            </label>
-            <label className="checkbox-row">
-              <input type="checkbox" checked={g.draw} onChange={(e) => set({ draw: e.target.checked })} />
-              드로우 — 당길 때 팔꿈치가 떨어지지 않는가
-            </label>
-            <label className="checkbox-row">
-              <input type="checkbox" checked={g.anchor} onChange={(e) => set({ anchor: e.target.checked })} />
-              앵커 — 일정한 고정점에 대는가
-            </label>
+          <div style={{ marginTop: 8 }}>
+            {dock === 'pos'
+              ? <p className="muted" style={{ margin: 0, fontSize: 13 }}>{['stance', 'draw', 'anchor'].map((k) => `${{ stance: '스탠스', draw: '드로우', anchor: '앵커' }[k]} ${g[k] ? '✓' : '○'}`).join(' · ')} — 👇 화면 아래에서 누르세요 (컴퓨터: S·D·A 키)</p>
+              : <PostureToggles g={g} onToggle={togglePosture} />}
           </div>
         )}
       </div>}
@@ -207,7 +248,7 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
           </button>
         </div>
       </div>
-      {showAcc && !g.accAbsent && <div className="shot-dock-spacer" />}
+      {dock && <div className="shot-dock-spacer" />}
     </div>
   );
 }
@@ -396,7 +437,7 @@ export default function AdminGrading({ classId }) {
                       <td>{s.student_number}</td>
                       <td style={{ textDecoration: 'underline' }}>{s.name}</td>
                       <td title="🧍 자세평가 영상 · 🎯 기록 영상 (숫자는 낸 개수)">{kindsIn || '-'}</td>
-                      {focus !== 'posture' && <td>{grade ? `${grade.accuracy_score}${Array.isArray(grade.shots) ? ` (${grade.shots.map((x) => (x ? 'O' : 'X')).join('')})` : ''}` : '-'}</td>}
+                      {focus !== 'posture' && <td>{grade ? `${grade.accuracy_score}${Array.isArray(grade.shots) ? ` (${grade.shots.map((x) => (x == null ? '·' : x ? 'O' : 'X')).join('')})` : ''}` : '-'}</td>}
                       {focus !== 'record' && <td>{grade ? grade.posture_score : '-'}</td>}
                       {focus === 'all' && <td>{grade ? grade.reflection_score : '-'}</td>}
                       <td><b>{grade ? grade.total_score : '-'}</b></td>
