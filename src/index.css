@@ -730,3 +730,26 @@ img.content-image {
 }
 .shot-dock-spacer { height: 300px; }
 .video-box.compact { max-height: 38vh; }
+
+/* 채점 「크게 보기」: 영상을 화면 가득 + 채점 칸을 옆(넓은 화면)·아래(좁은 화면)에. 영상 요소는 그대로 두고 위치만 바꿈 */
+body.theater { overflow: hidden; }
+.theater-bg { position: fixed; inset: 0; background: #000; z-index: 55; }
+body.theater .video-box.compact {
+  position: fixed; z-index: 60; top: 0; left: 0;
+  width: calc(100vw - 380px); height: 100vh; max-height: none;
+  border-radius: 0; object-fit: contain; background: #000;
+}
+body.theater .shot-dock {
+  top: 0; bottom: 0; right: 0; left: auto; width: 380px; max-width: none; margin: 0;
+  border-radius: 0; overflow-y: auto; z-index: 61;
+  display: flex; flex-direction: column; justify-content: center;
+}
+.theater-exit {
+  position: fixed; top: 10px; left: 10px; z-index: 62;
+  background: rgba(0, 0, 0, 0.55); color: #fff; border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 10px; padding: 8px 12px; font-size: 14px; font-weight: 700; cursor: pointer;
+}
+@media (max-width: 799px) {
+  body.theater .video-box.compact { width: 100vw; height: calc(100svh - 340px); }
+  body.theater .shot-dock { top: auto; left: 0; right: 0; width: auto; max-height: 340px; justify-content: flex-start; }
+}

@@ -65,7 +65,22 @@ function Segmented({ value, onChange }) {
 }
 
 // focus: all | record(정확도만, 기록 영상) | posture(자세만, 자세평가 영상)
-function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, onBack, onNext, students = [], onChangeVideo = null, focus = 'all' }) {
+// 크게 보기에서 영상 조작(입력판 안): 5초 앞뒤, 재생/멈춤, 속도
+function TheaterMedia() {
+  const v = () => document.querySelector('video.video-box');
+  const [rate, setRate] = useState(1);
+  const btn = { padding: '7px 0', fontSize: 13.5, flex: 1 };
+  return (
+    <div className="row" style={{ gap: 4, marginBottom: 10 }}>
+      <button type="button" className="btn btn-outline" style={btn} onClick={() => { const x = v(); if (x) x.currentTime = Math.max(0, x.currentTime - 5); }}>◀ 5초</button>
+      <button type="button" className="btn btn-outline" style={btn} onClick={() => { const x = v(); if (x) { if (x.paused) x.play().catch(() => {}); else x.pause(); } }}>⏯ 재생/멈춤</button>
+      <button type="button" className="btn btn-outline" style={btn} onClick={() => { const x = v(); if (x) x.currentTime += 5; }}>5초 ▶</button>
+      <button type="button" className="btn btn-outline" style={{ ...btn, flex: 0.8 }} onClick={() => { const r = rate >= 2 ? 0.5 : rate + 0.5; setRate(r); const x = v(); if (x) x.playbackRate = r; }}>{rate}배</button>
+    </div>
+  );
+}
+
+function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, onBack, onNext, students = [], onChangeVideo = null, focus = 'all', theater = false, onTheater = null }) {
   const [g, setG] = useState(initialGrade);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -149,7 +164,7 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
         </h2>
       </div>
 
-      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} students={students} onChanged={onChangeVideo} initialKind={focus === 'all' ? null : focus} compactVideo />}
+      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} students={students} onChanged={onChangeVideo} initialKind={focus === 'all' ? null : focus} compactVideo onTheater={dock && onTheater ? () => onTheater(true) : null} />}
       {videos.length === 0 && focus !== 'all' && <div className="card muted">이 학생은 아직 영상을 내지 않았어요.</div>}
 
       {showAcc && <div className="card">
@@ -165,8 +180,16 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
           </p>
         )}
       </div>}
+      {theater && dock && (
+        <>
+          <div className="theater-bg" />
+          <button type="button" className="theater-exit" onClick={() => onTheater(false)}>✕ 작게 보기</button>
+        </>
+      )}
       {dock && (
         <div className="shot-dock">
+          {theater && <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 8 }}>{student.student_number} {student.name}</div>}
+          {theater && <TheaterMedia />}
           {posDock && (
             <div style={{ marginBottom: accDock ? 10 : 0, paddingBottom: accDock ? 10 : 0, borderBottom: accDock ? '1px solid #ece9e0' : 'none' }}>
               <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, fontSize: 14 }}>
@@ -254,6 +277,24 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
 }
 
 export default function AdminGrading({ classId }) {
+  // 크게 보기: 다음 학생으로 넘어가도 그대로 유지
+  const [theater, setTheater] = useState(false);
+  useEffect(() => {
+    if (!theater) return undefined;
+    document.body.classList.add('theater');
+    // 컴퓨터·안드로이드는 화면 전체(브라우저 주소창까지 숨김). 안 되는 폰(아이폰)은 화면 안에서 가득.
+    try { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {}); } catch { /* 무시 */ }
+    const onFs = () => { if (!document.fullscreenElement) setTheater(false); };
+    const onKey = (e) => { if (e.key === 'Escape') setTheater(false); };
+    document.addEventListener('fullscreenchange', onFs);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.classList.remove('theater');
+      document.removeEventListener('fullscreenchange', onFs);
+      window.removeEventListener('keydown', onKey);
+      try { if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); } catch { /* 무시 */ }
+    };
+  }, [theater]);
   const [focus, setFocus] = useState(() => { try { return localStorage.getItem('archery_grading_focus') || 'all'; } catch { return 'all'; } });
   const pickFocus = (f) => { setFocus(f); try { localStorage.setItem('archery_grading_focus', f); } catch { /* 무시 */ } };
   const [students, setStudents] = useState([]);
@@ -390,8 +431,10 @@ export default function AdminGrading({ classId }) {
         students={students}
         onChangeVideo={(row) => setVideos((prev) => prev.map((v) => (v.id === row.id ? { ...v, ...row } : v)))}
         focus={focus}
+        theater={theater}
+        onTheater={setTheater}
         onSaved={handleSaved}
-        onBack={() => { setSelectedStudent(null); setInitialGrade(null); }}
+        onBack={() => { setTheater(false); setSelectedStudent(null); setInitialGrade(null); }}
         onNext={next ? () => { setInitialGrade(null); openStudent(next); window.scrollTo(0, 0); } : null}
       />
     );

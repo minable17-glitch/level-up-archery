@@ -17,7 +17,7 @@ const byFriend = (v) => !!v?.submitted_by && v.submitted_by !== v.student_id;
 const byPublic = (v) => !v?.submitted_by && !!v?.submitted_by_name;
 
 // 영상 하나 받아서 재생(속도 조절, ±5초). 다른 영상을 고르면 key 가 바뀌어 새로 만들어짐.
-function DrivePlayer({ fileId, compact = false }) {
+function DrivePlayer({ fileId, compact = false, onTheater = null }) {
   const [state, setState] = useState('loading'); // loading | ready | error
   const [pct, setPct] = useState(null);
   const [error, setError] = useState('');
@@ -56,7 +56,8 @@ function DrivePlayer({ fileId, compact = false }) {
   if (state === 'error') return <div className="msg msg-error">⚠️ {error}</div>;
   return (
     <>
-      <video ref={videoRef} className={`video-box${compact ? ' compact' : ''}`} src={url} controls playsInline onLoadedMetadata={onLoadedMetadata} />
+      {/* 채점 화면에서는 기본 전체화면(채점 칸이 가려짐) 대신 「크게 보기」 */}
+      <video ref={videoRef} className={`video-box${compact ? ' compact' : ''}`} src={url} controls playsInline onLoadedMetadata={onLoadedMetadata} {...(onTheater ? { controlsList: 'nofullscreen', disablePictureInPicture: true } : {})} />
       <div className="row" style={{ alignItems: 'center', marginTop: 8, gap: 6 }}>
         <button type="button" className="btn btn-outline" style={{ padding: '6px 10px' }} onClick={() => jump(-5)}>◀ 5초</button>
         <button type="button" className="btn btn-outline" style={{ padding: '6px 10px' }} onClick={() => jump(5)}>5초 ▶</button>
@@ -64,12 +65,17 @@ function DrivePlayer({ fileId, compact = false }) {
           <button key={s} type="button" className={`pill ${speed === s ? 'active' : ''}`} style={{ padding: '6px 10px' }} onClick={() => pickSpeed(s)}>{s}배</button>
         ))}
       </div>
+      {onTheater && (
+        <button type="button" className="btn btn-primary btn-block" style={{ marginTop: 8, padding: '10px 0' }} onClick={onTheater}>
+          ⛶ 크게 보기 (채점 칸 같이 보기)
+        </button>
+      )}
     </>
   );
 }
 
 // 선생님 채점 화면 위쪽: 학생이 낸 영상 보기·지우기(자세평가 영상 / 기록 영상 따로). videos 는 최신순.
-export default function VideoReview({ videos, onDeleted, students = [], onChanged = null, initialKind = null, compactVideo = false, onKindChange = null }) {
+export default function VideoReview({ videos, onDeleted, students = [], onChanged = null, initialKind = null, compactVideo = false, onKindChange = null, onTheater = null }) {
   // 채점 순서(① 정확도 → ② 자세)에 맞춰 기록 영상부터, 없으면 자세평가 영상부터
   const [kind, setKind] = useState(() => initialKind || (videos.some((v) => kindOf(v) === 'record') ? 'record' : 'posture'));
   const [selectedId, setSelectedId] = useState(null);
@@ -143,7 +149,7 @@ export default function VideoReview({ videos, onDeleted, students = [], onChange
         <>
           {byFriend(selected) && <p className="muted" style={{ fontSize: 12.5, margin: '0 0 6px' }}>📱 {selected.submitted_by_name || '다른 학생'} 폰으로 낸 영상이에요.</p>}
           {byPublic(selected) && <p className="muted" style={{ fontSize: 12.5, margin: '0 0 6px' }}>📋 로그인 없이 명렬표에서 이름을 골라 낸 영상이에요.</p>}
-          <DrivePlayer key={selected.id} fileId={selected.drive_file_id} compact={compactVideo} />
+          <DrivePlayer key={selected.id} fileId={selected.drive_file_id} compact={compactVideo} onTheater={onTheater} />
           <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
             {onChanged && (
               <button type="button" className="btn btn-outline" disabled={!!fixing} style={{ padding: '6px 10px', fontSize: 12.5 }}
