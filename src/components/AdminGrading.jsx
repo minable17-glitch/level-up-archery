@@ -103,8 +103,6 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
     });
   }
   function togglePosture(key) { set({ [key]: !g[key] }); }
-  // 지금 보고 있는 영상 종류에 따라 아래 입력판을 O/X ↔ 자세로
-  const [viewKind, setViewKind] = useState(() => (focus !== 'all' ? focus : (videos.some((v) => kindOf(v) === 'record') || !videos.length ? 'record' : 'posture')));
 
   function setMarks(marks) {
     set({ shots: marks, hits: marks.filter((x) => x === true).length });
@@ -114,7 +112,8 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
   const showRef = focus === 'all';
   const accDock = showAcc && !g.accAbsent;
   const posDock = showPos && !g.posAbsent;
-  const dock = viewKind === 'posture' ? (posDock ? 'pos' : accDock ? 'acc' : null) : (accDock ? 'acc' : posDock ? 'pos' : null);
+  // 화면 아래 입력판: 자세·정확도 둘 다(보는 영상 종류와 상관없이 영상 보면서 바로 누르게)
+  const dock = accDock || posDock;
 
   const accuracy = scoreAccuracy(g.hits, g.accAbsent);
   const posture = scorePosture(g.stance, g.draw, g.anchor, g.posAbsent);
@@ -150,7 +149,7 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
         </h2>
       </div>
 
-      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} students={students} onChanged={onChangeVideo} initialKind={focus === 'all' ? null : focus} compactVideo onKindChange={setViewKind} />}
+      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} students={students} onChanged={onChangeVideo} initialKind={focus === 'all' ? null : focus} compactVideo />}
       {videos.length === 0 && focus !== 'all' && <div className="card muted">이 학생은 아직 영상을 내지 않았어요.</div>}
 
       {showAcc && <div className="card">
@@ -162,26 +161,27 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
         {!g.accAbsent && (
           <p style={{ margin: '8px 0 0', fontSize: 14 }}>
             명중 <b>{g.hits}</b> / {SHOT_COUNT}발 · <span style={{ letterSpacing: 2, fontWeight: 800 }}>{g.shots.map((x) => (x === true ? 'O' : x === false ? 'X' : '·')).join('')}</span>
-            <span className="muted" style={{ display: 'block', fontSize: 12.5 }}>{dock === 'acc' ? '👇 화면 아래 O/X 를 영상 보면서 누르세요. (컴퓨터: O·X 키, 스페이스=재생/멈춤, ←/→=5초)' : '🎯 기록 영상 탭을 누르면 아래에 O/X 입력판이 나와요.'}</span>
+            <span className="muted" style={{ display: 'block', fontSize: 12.5 }}>👇 화면 아래 O/X 를 영상 보면서 누르세요. (컴퓨터: O·X 키, 스페이스=재생/멈춤, ←/→=5초)</span>
           </p>
         )}
       </div>}
       {dock && (
         <div className="shot-dock">
-          {dock === 'acc' ? <ShotMarker marks={g.shots} onChange={setMarks} compact /> : (
-            <>
+          {posDock && (
+            <div style={{ marginBottom: accDock ? 10 : 0, paddingBottom: accDock ? 10 : 0, borderBottom: accDock ? '1px solid #ece9e0' : 'none' }}>
               <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, fontSize: 14 }}>
-                <b style={{ color: 'var(--primary)' }}>🧍 자세 — 충족한 항목을 누르세요</b>
+                <b style={{ color: 'var(--primary)' }}>🧍 자세 — 충족한 것 누르기</b>
                 <b>자세 {posture} / 5</b>
               </div>
-              <PostureToggles g={g} onToggle={togglePosture} compact keys />
-            </>
+              <PostureToggles g={g} onToggle={togglePosture} compact keys mediaKeys={!accDock} />
+            </div>
           )}
+          {accDock && <ShotMarker marks={g.shots} onChange={setMarks} compact />}
           <div className="row" style={{ alignItems: 'center', gap: 8, marginTop: 8 }}>
             <span className="muted" style={{ fontSize: 12, flex: 1 }}>
               {auto === 'saving' ? '저장 중…' : auto === 'saved' ? '✓ 자동 저장됨' : auto === 'error' ? '⚠️ 자동 저장 실패' : '누르면 자동 저장돼요'}
             </span>
-            {onNext && (dock === 'pos' || g.shots.every((x) => x != null)) && (
+            {onNext && (!accDock || g.shots.every((x) => x != null)) && (
               <button className="btn btn-accent" type="button" onClick={async () => { await flushAuto(); onNext(); }} style={{ padding: '8px 14px' }}>
                 다음 학생 ▶
               </button>
@@ -198,7 +198,7 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
         </label>
         {!g.posAbsent && (
           <div style={{ marginTop: 8 }}>
-            {dock === 'pos'
+            {posDock
               ? <p className="muted" style={{ margin: 0, fontSize: 13 }}>{['stance', 'draw', 'anchor'].map((k) => `${{ stance: '스탠스', draw: '드로우', anchor: '앵커' }[k]} ${g[k] ? '✓' : '○'}`).join(' · ')} — 👇 화면 아래에서 누르세요 (컴퓨터: S·D·A 키)</p>
               : <PostureToggles g={g} onToggle={togglePosture} />}
           </div>

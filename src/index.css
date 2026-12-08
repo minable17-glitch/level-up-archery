@@ -728,5 +728,5 @@ img.content-image {
   box-shadow: 0 -6px 24px rgba(20, 30, 50, 0.18);
   padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
 }
-.shot-dock-spacer { height: 210px; }
-.video-box.compact { max-height: 42vh; }
+.shot-dock-spacer { height: 300px; }
+.video-box.compact { max-height: 38vh; }
