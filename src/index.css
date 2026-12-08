@@ -713,3 +713,20 @@ img.content-image {
     padding: 16px calc(14px + env(safe-area-inset-right)) 16px 14px;
   }
 }
+
+/* 채점: 영상을 보면서 O/X 를 누를 수 있게 화면 아래에 늘 떠 있는 입력판 */
+.shot-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-width: 480px;
+  margin: 0 auto;
+  z-index: 50;
+  background: var(--surface, #fff);
+  border-radius: 18px 18px 0 0;
+  box-shadow: 0 -6px 24px rgba(20, 30, 50, 0.18);
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+}
+.shot-dock-spacer { height: 210px; }
+.video-box.compact { max-height: 42vh; }

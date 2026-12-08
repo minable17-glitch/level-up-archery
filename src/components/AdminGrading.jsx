@@ -113,7 +113,7 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
         </h2>
       </div>
 
-      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} students={students} onChanged={onChangeVideo} initialKind={focus === 'all' ? null : focus} />}
+      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} students={students} onChanged={onChangeVideo} initialKind={focus === 'all' ? null : focus} compactVideo={showAcc} />}
       {videos.length === 0 && focus !== 'all' && <div className="card muted">이 학생은 아직 영상을 내지 않았어요.</div>}
 
       {showAcc && <div className="card">
@@ -123,11 +123,22 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
           자율적 미참여 (기본점수 4점)
         </label>
         {!g.accAbsent && (
-          <div style={{ marginTop: 8 }}>
-            <ShotMarker marks={g.shots} onChange={setMarks} />
-          </div>
+          <p style={{ margin: '8px 0 0', fontSize: 14 }}>
+            명중 <b>{g.hits}</b> / {SHOT_COUNT}발 · <span style={{ letterSpacing: 2, fontWeight: 800 }}>{g.shots.map((x) => (x === true ? 'O' : x === false ? 'X' : '·')).join('')}</span>
+            <span className="muted" style={{ display: 'block', fontSize: 12.5 }}>👇 화면 아래 O/X 를 영상 보면서 누르세요. (컴퓨터: O·X 키, 스페이스=재생/멈춤, ←/→=5초)</span>
+          </p>
         )}
       </div>}
+      {showAcc && !g.accAbsent && (
+        <div className="shot-dock">
+          <ShotMarker marks={g.shots} onChange={setMarks} compact />
+          {g.shots.every((x) => x != null) && (
+            <button className="btn btn-accent btn-block" type="button" onClick={() => handleSave(!!onNext)} disabled={saving} style={{ marginTop: 8, padding: '10px 0' }}>
+              {saving ? '저장 중...' : onNext ? '저장하고 다음 학생 ▶' : '저장'}
+            </button>
+          )}
+        </div>
+      )}
 
       {showPos && <div className="card">
         <h2>② 슈팅 자세 <span className="muted" style={{ fontWeight: 400, fontSize: 13 }}>— {posture} / 5점</span></h2>
@@ -196,6 +207,7 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
           </button>
         </div>
       </div>
+      {showAcc && !g.accAbsent && <div className="shot-dock-spacer" />}
     </div>
   );
 }
