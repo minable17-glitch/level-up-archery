@@ -15,6 +15,8 @@ export default defineConfig({
       injectRegister: false,
       includeAssets: ['favicon.svg'],
       workbox: {
+        // 채점 화면 드라이브 영상 "받으면서 바로 재생"(public/drive-stream-sw.js)
+        importScripts: ['drive-stream-sw.js'],
         // 새 버전이 나오면 기다리지 않고 바로 교체. (injectRegister: false 라서 플러그인이
         // 이 두 값을 자동으로 켜 주지 않음 → 꺼져 있으면 아이폰처럼 탭을 계속 살려 두는
         // 폰은 예전 화면에 몇 주씩 머물렀다.)

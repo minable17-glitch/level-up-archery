@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { adminDeleteVideoSubmission } from '../lib/api';
-import { fetchDriveVideo, fixVideo, trashDriveFile } from '../lib/drive';
+import { driveStreamUrl, fetchDriveVideo, fixVideo, forgetDriveToken, trashDriveFile } from '../lib/drive';
 import { VIDEO_KINDS, kindInfo, kindOf } from '../lib/videoKinds';
 
 const MB = 1024 * 1024;
@@ -17,7 +17,7 @@ const byFriend = (v) => !!v?.submitted_by && v.submitted_by !== v.student_id;
 const byPublic = (v) => !v?.submitted_by && !!v?.submitted_by_name;
 
 // 영상 하나 받아서 재생(속도 조절, ±5초). 다른 영상을 고르면 key 가 바뀌어 새로 만들어짐.
-function DrivePlayer({ fileId, compact = false, onTheater = null }) {
+function DrivePlayer({ fileId, size = 0, compact = false, onTheater = null }) {
   const [state, setState] = useState('loading'); // loading | ready | error
   const [pct, setPct] = useState(null);
   const [error, setError] = useState('');
@@ -25,9 +25,11 @@ function DrivePlayer({ fileId, compact = false, onTheater = null }) {
   const [speed, setSpeed] = useState(1);
   const videoRef = useRef(null);
 
+  // 먼저 "받으면서 바로 재생"(몇 초 안에 시작, 건너뛰면 그 부분만 받음). 안 되면 전부 받은 뒤 재생.
+  const [mode, setMode] = useState('stream'); // stream | download
   useEffect(() => {
     let cancelled = false, objectUrl = null;
-    fetchDriveVideo(fileId, (p) => { if (!cancelled) setPct(Math.round(p * 100)); })
+    const download = () => fetchDriveVideo(fileId, (p) => { if (!cancelled) setPct(Math.round(p * 100)); })
       .then((blob) => {
         if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);
@@ -35,8 +37,23 @@ function DrivePlayer({ fileId, compact = false, onTheater = null }) {
         setState('ready');
       })
       .catch((e) => { if (!cancelled) { setState('error'); setError(e?.message || '영상을 불러오지 못했어요.'); } });
+    if (mode === 'stream') {
+      driveStreamUrl(fileId, size)
+        .then((u) => {
+          if (cancelled) return;
+          if (u) { setUrl(u); setState('ready'); } else setMode('download');
+        })
+        .catch(() => { if (!cancelled) setMode('download'); });
+    } else download();
     return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [fileId]);
+  }, [fileId, size, mode]);
+
+  // 바로 재생이 실패하면(열쇠 만료·서비스워커 문제 등) 전부 받기로 한 번 더
+  function onVideoError() {
+    if (mode !== 'stream') return;
+    forgetDriveToken();
+    setState('loading'); setUrl(null); setPct(null); setMode('download');
+  }
 
   // 브라우저에서 녹화한 webm 은 길이 정보가 없어 재생 막대가 안 움직임 → 끝으로 한 번 건너뛰어 길이를 알아냄
   function onLoadedMetadata() {
@@ -57,7 +74,7 @@ function DrivePlayer({ fileId, compact = false, onTheater = null }) {
   return (
     <>
       {/* 채점 화면에서는 기본 전체화면(채점 칸이 가려짐) 대신 「크게 보기」 */}
-      <video ref={videoRef} className={`video-box${compact ? ' compact' : ''}`} src={url} controls playsInline onLoadedMetadata={onLoadedMetadata} {...(onTheater ? { controlsList: 'nofullscreen', disablePictureInPicture: true } : {})} />
+      <video ref={videoRef} className={`video-box${compact ? ' compact' : ''}`} src={url} controls playsInline preload="auto" onLoadedMetadata={onLoadedMetadata} onError={onVideoError} {...(onTheater ? { controlsList: 'nofullscreen', disablePictureInPicture: true } : {})} />
       <div className="row" style={{ alignItems: 'center', marginTop: 8, gap: 6 }}>
         <button type="button" className="btn btn-outline" style={{ padding: '6px 10px' }} onClick={() => jump(-5)}>◀ 5초</button>
         <button type="button" className="btn btn-outline" style={{ padding: '6px 10px' }} onClick={() => jump(5)}>5초 ▶</button>
@@ -149,7 +166,7 @@ export default function VideoReview({ videos, onDeleted, students = [], onChange
         <>
           {byFriend(selected) && <p className="muted" style={{ fontSize: 12.5, margin: '0 0 6px' }}>📱 {selected.submitted_by_name || '다른 학생'} 폰으로 낸 영상이에요.</p>}
           {byPublic(selected) && <p className="muted" style={{ fontSize: 12.5, margin: '0 0 6px' }}>📋 로그인 없이 명렬표에서 이름을 골라 낸 영상이에요.</p>}
-          <DrivePlayer key={selected.id} fileId={selected.drive_file_id} compact={compactVideo} onTheater={onTheater} />
+          <DrivePlayer key={selected.id} fileId={selected.drive_file_id} size={selected.size_bytes || 0} compact={compactVideo} onTheater={onTheater} />
           <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
             {onChanged && (
               <button type="button" className="btn btn-outline" disabled={!!fixing} style={{ padding: '6px 10px', fontSize: 12.5 }}

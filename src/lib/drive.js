@@ -281,6 +281,25 @@ async function teacherToken() {
   return tokenCache;
 }
 
+// 받으면서 바로 재생할 주소(서비스워커가 열쇠를 붙여 드라이브로 Range 요청). 서비스워커가 없으면 null → 전부 받기.
+async function swStreams() {
+  const ctl = navigator.serviceWorker?.controller;
+  if (!ctl) return false;
+  return new Promise((resolve) => {
+    const ch = new MessageChannel();
+    const timer = setTimeout(() => resolve(false), 1000);
+    ch.port1.onmessage = (e) => { clearTimeout(timer); resolve(!!e.data?.ok); };
+    try { ctl.postMessage({ type: 'DRIVE_STREAM_PING' }, [ch.port2]); } catch { clearTimeout(timer); resolve(false); }
+  });
+}
+export async function driveStreamUrl(fileId, size) {
+  if (!(await swStreams())) return null;
+  const { token, apiBase } = await teacherToken();
+  const q = new URLSearchParams({ t: token, api: apiBase, ...(size ? { size: String(size) } : {}) });
+  return `${import.meta.env.BASE_URL}__drive/${encodeURIComponent(fileId)}?${q}`;
+}
+export function forgetDriveToken() { tokenCache = null; }
+
 export async function fetchDriveVideo(fileId, onProgress) {
   const { token, apiBase } = await teacherToken();
   const res = await fetch(`${apiBase}/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, { headers: { Authorization: `Bearer ${token}` } });
