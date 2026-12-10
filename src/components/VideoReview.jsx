@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { adminDeleteVideoSubmission } from '../lib/api';
-import { driveStreamUrl, fetchDriveVideo, fixVideo, forgetDriveToken, trashDriveFile } from '../lib/drive';
+import { drivePrefetch, driveStreamStatus, driveStreamUrl, fetchDriveVideo, fixVideo, forgetDriveToken, trashDriveFile } from '../lib/drive';
 import { VIDEO_KINDS, kindInfo, kindOf } from '../lib/videoKinds';
 
 const MB = 1024 * 1024;
@@ -17,7 +17,7 @@ const byFriend = (v) => !!v?.submitted_by && v.submitted_by !== v.student_id;
 const byPublic = (v) => !v?.submitted_by && !!v?.submitted_by_name;
 
 // 영상 하나 받아서 재생(속도 조절, ±5초). 다른 영상을 고르면 key 가 바뀌어 새로 만들어짐.
-function DrivePlayer({ fileId, size = 0, compact = false, onTheater = null }) {
+function DrivePlayer({ fileId, size = 0, compact = false, onTheater = null, prefetch = null }) {
   const [state, setState] = useState('loading'); // loading | ready | error
   const [pct, setPct] = useState(null);
   const [error, setError] = useState('');
@@ -27,6 +27,8 @@ function DrivePlayer({ fileId, size = 0, compact = false, onTheater = null }) {
 
   // 먼저 "받으면서 바로 재생"(몇 초 안에 시작, 건너뛰면 그 부분만 받음). 안 되면 전부 받은 뒤 재생.
   const [mode, setMode] = useState('stream'); // stream | download
+  const [retried, setRetried] = useState(false);
+  const [got, setGot] = useState(null); // 서비스워커가 받은 양 { size, got, rate }
   useEffect(() => {
     let cancelled = false, objectUrl = null;
     const download = () => fetchDriveVideo(fileId, (p) => { if (!cancelled) setPct(Math.round(p * 100)); })
@@ -48,10 +50,74 @@ function DrivePlayer({ fileId, size = 0, compact = false, onTheater = null }) {
     return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [fileId, size, mode]);
 
-  // 바로 재생이 실패하면(열쇠 만료·서비스워커 문제 등) 전부 받기로 한 번 더
+  // 받는 중이면 얼마나 받았는지 보여 줌(다 받으면 되감기·건너뛰기가 바로 됨)
+  const streaming = mode === 'stream' && state === 'ready';
+  const gotRef = useRef(null);
+  const [hold, setHold] = useState(null); // 인터넷이 느릴 때: 끊기지 않게 몇 초 더 받고 재생 { wait }
+  const holdRef = useRef(false);
+  const overrideRef = useRef(false); // 「그냥 재생」을 눌렀으면 이 영상은 더 안 기다림
+  const prefetchId = prefetch?.fileId || null;
+  const prefetchSize = prefetch?.size || 0;
+  useEffect(() => {
+    if (!streaming) return undefined;
+    let stop = false, prefetched = false;
+    const tick = async () => {
+      const s = await driveStreamStatus(fileId).catch(() => null);
+      if (stop) return;
+      gotRef.current = s;
+      setGot(s);
+      if (holdRef.current) {
+        const w = waitSecs();
+        if (w <= 0) { holdRef.current = false; setHold(null); videoRef.current?.play().catch(() => {}); }
+        else setHold({ wait: w });
+      }
+      if (s && s.got >= s.size) {
+        // 다 받았으면 다음 학생 영상을 미리 받아 둠
+        if (!prefetched && prefetchId && prefetchId !== fileId) { prefetched = true; drivePrefetch(prefetchId, prefetchSize).catch(() => {}); }
+        return;
+      }
+      timer = setTimeout(tick, 1000);
+    };
+    let timer = setTimeout(tick, 300);
+    return () => { stop = true; clearTimeout(timer); };
+    // waitSecs 는 ref 만 읽음
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [streaming, fileId, prefetchId, prefetchSize]);
+
+  // 지금 재생하면 끝까지 안 끊기려면 몇 초 더 받아야 하나(0 이하면 바로 재생해도 됨)
+  function waitSecs() {
+    const s = gotRef.current, v = videoRef.current;
+    if (!s || !v || s.got >= s.size || !(s.rate > 0) || !Number.isFinite(v.duration) || !v.duration) return 0;
+    const playLeft = (v.duration - v.currentTime) / (v.playbackRate || 1);
+    return Math.ceil((s.size - s.got) / s.rate - playLeft * 0.85);
+  }
+  // 재생을 눌렀거나 재생 중 끊겼을 때: 인터넷이 영상보다 느리면 잠깐 멈추고 충분히 받은 뒤 자동 재생
+  function maybeHold() {
+    if (!streaming || overrideRef.current || holdRef.current) return;
+    const w = waitSecs();
+    if (w > 2) { holdRef.current = true; setHold({ wait: w }); videoRef.current?.pause(); }
+  }
+  function onPlay() {
+    if (holdRef.current) { overrideRef.current = true; holdRef.current = false; setHold(null); return; } // 기다리는 중에 직접 재생 → 그냥 재생
+    maybeHold();
+  }
+  function playNow() { overrideRef.current = true; holdRef.current = false; setHold(null); videoRef.current?.play().catch(() => {}); }
+
+  // 바로 재생이 실패하면(열쇠 만료 등) 새 열쇠로 한 번 더, 그래도 안 되면 전부 받은 뒤 재생
   function onVideoError() {
     if (mode !== 'stream') return;
     forgetDriveToken();
+    const at = videoRef.current?.currentTime || 0;
+    if (!retried) {
+      setRetried(true);
+      driveStreamUrl(fileId, size).then((u) => {
+        if (!u) { setState('loading'); setUrl(null); setMode('download'); return; }
+        setUrl(`${u}&r=1`);
+        const v = videoRef.current;
+        if (v && at) v.addEventListener('loadedmetadata', () => { v.currentTime = at; }, { once: true });
+      }).catch(() => { setState('loading'); setUrl(null); setMode('download'); });
+      return;
+    }
     setState('loading'); setUrl(null); setPct(null); setMode('download');
   }
 
@@ -74,7 +140,23 @@ function DrivePlayer({ fileId, size = 0, compact = false, onTheater = null }) {
   return (
     <>
       {/* 채점 화면에서는 기본 전체화면(채점 칸이 가려짐) 대신 「크게 보기」 */}
-      <video ref={videoRef} className={`video-box${compact ? ' compact' : ''}`} src={url} controls playsInline preload="auto" onLoadedMetadata={onLoadedMetadata} onError={onVideoError} {...(onTheater ? { controlsList: 'nofullscreen', disablePictureInPicture: true } : {})} />
+      <video ref={videoRef} className={`video-box${compact ? ' compact' : ''}`} src={url} controls playsInline preload="auto" onLoadedMetadata={onLoadedMetadata} onError={onVideoError} onPlay={onPlay} onWaiting={maybeHold} {...(onTheater ? { controlsList: 'nofullscreen', disablePictureInPicture: true } : {})} />
+      {hold && (
+        <div className="stream-hold" role="status">
+          <span>⏳ 인터넷이 영상보다 느려요. 끊기지 않게 <b>약 {hold.wait}초</b> 더 받고 자동으로 재생할게요.</span>
+          <button type="button" className="btn btn-outline" onClick={playNow}>그냥 재생</button>
+        </div>
+      )}
+      {streaming && got && got.size > 0 && (
+        <div className="stream-progress" aria-live="polite">
+          <div className="stream-bar"><span style={{ width: `${Math.min(100, Math.round((got.got / got.size) * 100))}%` }} /></div>
+          <span className="muted small">
+            {got.got >= got.size
+              ? '✓ 다 받았어요 — 되감기·건너뛰기 바로 돼요'
+              : `영상 받는 중 ${Math.round((got.got / got.size) * 100)}%${got.rate > 0 ? ` · 약 ${Math.max(1, Math.ceil((got.size - got.got) / got.rate))}초 남음` : ''}${got.error ? ' · 다시 시도 중' : ''}`}
+          </span>
+        </div>
+      )}
       <div className="row" style={{ alignItems: 'center', marginTop: 8, gap: 6 }}>
         <button type="button" className="btn btn-outline" style={{ padding: '6px 10px' }} onClick={() => jump(-5)}>◀ 5초</button>
         <button type="button" className="btn btn-outline" style={{ padding: '6px 10px' }} onClick={() => jump(5)}>5초 ▶</button>
@@ -92,7 +174,7 @@ function DrivePlayer({ fileId, size = 0, compact = false, onTheater = null }) {
 }
 
 // 선생님 채점 화면 위쪽: 학생이 낸 영상 보기·지우기(자세평가 영상 / 기록 영상 따로). videos 는 최신순.
-export default function VideoReview({ videos, onDeleted, students = [], onChanged = null, initialKind = null, compactVideo = false, onKindChange = null, onTheater = null }) {
+export default function VideoReview({ videos, onDeleted, students = [], onChanged = null, initialKind = null, compactVideo = false, onKindChange = null, onTheater = null, prefetch = null }) {
   // 채점 순서(① 정확도 → ② 자세)에 맞춰 기록 영상부터, 없으면 자세평가 영상부터
   const [kind, setKind] = useState(() => initialKind || (videos.some((v) => kindOf(v) === 'record') ? 'record' : 'posture'));
   const [selectedId, setSelectedId] = useState(null);
@@ -166,7 +248,7 @@ export default function VideoReview({ videos, onDeleted, students = [], onChange
         <>
           {byFriend(selected) && <p className="muted" style={{ fontSize: 12.5, margin: '0 0 6px' }}>📱 {selected.submitted_by_name || '다른 학생'} 폰으로 낸 영상이에요.</p>}
           {byPublic(selected) && <p className="muted" style={{ fontSize: 12.5, margin: '0 0 6px' }}>📋 로그인 없이 명렬표에서 이름을 골라 낸 영상이에요.</p>}
-          <DrivePlayer key={selected.id} fileId={selected.drive_file_id} size={selected.size_bytes || 0} compact={compactVideo} onTheater={onTheater} />
+          <DrivePlayer key={selected.id} fileId={selected.drive_file_id} size={selected.size_bytes || 0} compact={compactVideo} onTheater={onTheater} prefetch={prefetch} />
           <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
             {onChanged && (
               <button type="button" className="btn btn-outline" disabled={!!fixing} style={{ padding: '6px 10px', fontSize: 12.5 }}

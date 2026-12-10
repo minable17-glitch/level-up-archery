@@ -282,21 +282,33 @@ async function teacherToken() {
 }
 
 // 받으면서 바로 재생할 주소(서비스워커가 열쇠를 붙여 드라이브로 Range 요청). 서비스워커가 없으면 null → 전부 받기.
-async function swStreams() {
+function askSW(msg) {
   const ctl = navigator.serviceWorker?.controller;
-  if (!ctl) return false;
+  if (!ctl) return Promise.resolve(null);
   return new Promise((resolve) => {
     const ch = new MessageChannel();
-    const timer = setTimeout(() => resolve(false), 1000);
-    ch.port1.onmessage = (e) => { clearTimeout(timer); resolve(!!e.data?.ok); };
-    try { ctl.postMessage({ type: 'DRIVE_STREAM_PING' }, [ch.port2]); } catch { clearTimeout(timer); resolve(false); }
+    const timer = setTimeout(() => resolve(null), 1000);
+    ch.port1.onmessage = (e) => { clearTimeout(timer); resolve(e.data || null); };
+    try { ctl.postMessage(msg, [ch.port2]); } catch { clearTimeout(timer); resolve(null); }
   });
+}
+async function swStreams() { return !!(await askSW({ type: 'DRIVE_STREAM_PING' }))?.ok; }
+// 서비스워커가 이 영상을 얼마나 받았는지 { size, got, rate(바이트/초) }. 1초마다 물어보면 서비스워커도 안 잠듦.
+export async function driveStreamStatus(fileId) {
+  const r = await askSW({ type: 'DRIVE_STREAM_STATUS', id: fileId });
+  return r?.known ? r : null;
 }
 export async function driveStreamUrl(fileId, size) {
   if (!(await swStreams())) return null;
   const { token, apiBase } = await teacherToken();
   const q = new URLSearchParams({ t: token, api: apiBase, ...(size ? { size: String(size) } : {}) });
   return `${import.meta.env.BASE_URL}__drive/${encodeURIComponent(fileId)}?${q}`;
+}
+// 다음 학생 영상을 미리 받아 두기(서비스워커가 지금 받는 영상이 없을 때만)
+export async function drivePrefetch(fileId, size) {
+  if (!fileId || !size || !navigator.serviceWorker?.controller) return;
+  const { token, apiBase } = await teacherToken();
+  await askSW({ type: 'DRIVE_STREAM_PREFETCH', id: fileId, size, token, api: apiBase });
 }
 export function forgetDriveToken() { tokenCache = null; }
 

@@ -753,3 +753,17 @@ body.theater .shot-dock {
   body.theater .video-box.compact { width: 100vw; height: calc(100svh - 340px); }
   body.theater .shot-dock { top: auto; left: 0; right: 0; width: auto; max-height: 340px; justify-content: flex-start; }
 }
+
+/* 채점 영상: 서비스워커가 받은 양 */
+.stream-progress { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.stream-progress .small { font-size: 12px; white-space: nowrap; }
+.stream-bar { flex: 1; height: 4px; border-radius: 2px; background: rgba(127, 127, 127, 0.25); overflow: hidden; }
+.stream-bar span { display: block; height: 100%; background: var(--primary, #2563eb); transition: width 0.4s; }
+/* 인터넷이 느릴 때 "몇 초 더 받고 재생" 안내(크게 보기에서도 보이게 화면 위에 띄움) */
+.stream-hold {
+  position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 80;
+  display: flex; align-items: center; gap: 10px; max-width: min(560px, calc(100vw - 24px));
+  background: #fff8e6; color: #5a4300; border: 1px solid #f0d58a; border-radius: 12px;
+  padding: 10px 12px; font-size: 14px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+.stream-hold .btn { padding: 6px 10px; white-space: nowrap; }

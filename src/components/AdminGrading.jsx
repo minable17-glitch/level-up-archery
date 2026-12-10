@@ -80,7 +80,7 @@ function TheaterMedia() {
   );
 }
 
-function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, onBack, onNext, students = [], onChangeVideo = null, focus = 'all', theater = false, onTheater = null }) {
+function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, onBack, onNext, students = [], onChangeVideo = null, focus = 'all', theater = false, onTheater = null, prefetch = null }) {
   const [g, setG] = useState(initialGrade);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -164,7 +164,7 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
         </h2>
       </div>
 
-      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} students={students} onChanged={onChangeVideo} initialKind={focus === 'all' ? null : focus} compactVideo onTheater={dock && onTheater ? () => onTheater(true) : null} />}
+      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} students={students} onChanged={onChangeVideo} initialKind={focus === 'all' ? null : focus} compactVideo onTheater={dock && onTheater ? () => onTheater(true) : null} prefetch={prefetch} />}
       {videos.length === 0 && focus !== 'all' && <div className="card muted">이 학생은 아직 영상을 내지 않았어요.</div>}
 
       {showAcc && <div className="card">
@@ -421,6 +421,10 @@ export default function AdminGrading({ classId }) {
 
   if (selectedStudent && initialGrade) {
     const next = nextStudentAfter(selectedStudent.student_id);
+    // 다음 학생이 볼 영상(지금 영상을 다 받으면 미리 받아 둠 → 「다음 학생」 누르면 바로 나옴)
+    const nextVids = next ? videosByStudent[next.student_id] || [] : [];
+    const nextKind = focus !== 'all' ? focus : nextVids.some((v) => kindOf(v) === 'record') ? 'record' : 'posture';
+    const nv = nextVids.find((v) => kindOf(v) === nextKind);
     return (
       <GradingForm
         key={selectedStudent.student_id}
@@ -433,6 +437,7 @@ export default function AdminGrading({ classId }) {
         focus={focus}
         theater={theater}
         onTheater={setTheater}
+        prefetch={nv?.drive_file_id ? { fileId: nv.drive_file_id, size: nv.size_bytes || 0 } : null}
         onSaved={handleSaved}
         onBack={() => { setTheater(false); setSelectedStudent(null); setInitialGrade(null); }}
         onNext={next ? () => { setInitialGrade(null); openStudent(next); window.scrollTo(0, 0); } : null}
