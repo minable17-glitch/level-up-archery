@@ -81,6 +81,15 @@ function TheaterMedia() {
 }
 
 // 학생별 메모(선생님만 봄). 쓰고 잠깐 멈추면 자동 저장, 화면을 떠날 때 남은 것도 저장.
+function DockHint({ text, btn, onClick }) {
+  return (
+    <div className="dock-hint">
+      <span>{text}</span>
+      <button type="button" className="btn btn-outline" onClick={onClick}>{btn}</button>
+    </div>
+  );
+}
+
 function MemoBox({ studentId, initial = '', onSaved, compact = false }) {
   const [text, setText] = useState(initial);
   const [status, setStatus] = useState(''); // '' | saving | saved | error
@@ -111,6 +120,7 @@ function MemoBox({ studentId, initial = '', onSaved, compact = false }) {
         value={text}
         onChange={(e) => change(e.target.value)}
         onBlur={() => saveRef.current?.()}
+        onKeyDown={(e) => { if (compact && (e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing))) { e.preventDefault(); e.stopPropagation(); e.currentTarget.blur(); } }}
         rows={compact ? 1 : 3}
         maxLength={2000}
         placeholder="📝 메모 (나만 보여요) — 예: 3번째 발 앵커 흔들림, 재촬영 필요"
@@ -125,7 +135,7 @@ function MemoBox({ studentId, initial = '', onSaved, compact = false }) {
   );
 }
 
-function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, onBack, onNext, students = [], onChangeVideo = null, focus = 'all', theater = false, onTheater = null, prefetch = null, memo = '', onMemoSaved = null }) {
+function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, onBack, onNext, students = [], onChangeVideo = null, focus = 'all', theater = false, onTheater = null, prefetch = null, memo = '', onMemoSaved = null, onFocus = null }) {
   const [g, setG] = useState(initialGrade);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -245,6 +255,11 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
             </div>
           )}
           {accDock && <ShotMarker marks={g.shots} onChange={setMarks} compact />}
+          {/* 안 보이는 체크 칸이 왜 안 보이는지 + 바로 다시 켜기 */}
+          {!showAcc && onFocus && <DockHint text="🎯 O/X(정확도)는 「자세」 모드라 숨겨져 있어요." btn="O/X도 같이 체크" onClick={() => onFocus('all')} />}
+          {showAcc && g.accAbsent && <DockHint text="🎯 정확도가 「자율적 미참여」로 체크돼 있어 O/X가 숨겨졌어요." btn="미참여 풀기" onClick={() => set({ accAbsent: false })} />}
+          {!showPos && onFocus && <DockHint text="🧍 자세 체크는 「정확도」 모드라 숨겨져 있어요." btn="자세도 같이 체크" onClick={() => onFocus('all')} />}
+          {showPos && g.posAbsent && <DockHint text="🧍 자세가 「자율적 미참여」로 체크돼 있어 숨겨졌어요." btn="미참여 풀기" onClick={() => set({ posAbsent: false })} />}
           <MemoBox studentId={studentId} initial={memo} onSaved={onMemoSaved} compact />
           <div className="row" style={{ alignItems: 'center', gap: 8, marginTop: 8 }}>
             <span className="muted" style={{ fontSize: 12, flex: 1 }}>
@@ -494,6 +509,7 @@ export default function AdminGrading({ classId }) {
         theater={theater}
         onTheater={setTheater}
         memo={memos[selectedStudent.student_id] || ''}
+        onFocus={pickFocus}
         onMemoSaved={(id, m) => setMemos((prev) => { const n = { ...prev }; if (m) n[id] = m; else delete n[id]; return n; })}
         prefetch={nv?.drive_file_id ? { fileId: nv.drive_file_id, size: nv.size_bytes || 0 } : null}
         onSaved={handleSaved}
