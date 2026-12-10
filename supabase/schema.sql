@@ -1691,3 +1691,41 @@ language sql security definer set search_path = public, extensions as $$
   order by c.name, s.student_number, s.name;
 $$;
 grant execute on function admin_list_my_students() to anon, authenticated;
+
+-- ── 채점 메모(선생님만 보는 학생별 메모, 점수와 따로 저장 → 메모만 써도 "채점함"이 되지 않음) ──
+create table if not exists archery_grade_memos (
+  student_id uuid primary key references students(id) on delete cascade,
+  memo text not null default '',
+  updated_at timestamptz not null default now()
+);
+alter table archery_grade_memos enable row level security;
+-- 직접 접근은 막고 아래 함수로만
+
+create or replace function admin_set_grade_memo(p_student_id uuid, p_memo text)
+returns void
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform assert_student_owner(p_student_id);
+  if coalesce(btrim(p_memo), '') = '' then
+    delete from archery_grade_memos where student_id = p_student_id;
+  else
+    insert into archery_grade_memos (student_id, memo, updated_at)
+    values (p_student_id, left(p_memo, 2000), now())
+    on conflict (student_id) do update set memo = excluded.memo, updated_at = now();
+  end if;
+end;
+$$;
+grant execute on function admin_set_grade_memo(uuid, text) to anon, authenticated;
+
+create or replace function admin_list_grade_memos(p_class_id uuid)
+returns table (student_id uuid, memo text, updated_at timestamptz)
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform assert_class_owner(p_class_id);
+  return query
+    select m.student_id, m.memo, m.updated_at
+    from archery_grade_memos m join students s on s.id = m.student_id
+    where s.class_id = p_class_id;
+end;
+$$;
+grant execute on function admin_list_grade_memos(uuid) to anon, authenticated;

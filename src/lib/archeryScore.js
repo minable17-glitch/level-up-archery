@@ -45,8 +45,9 @@ export function scoreTotal(grade) {
 export function buildGradesCsv(rows) {
   const header = [
     '학번', '이름', '명중발수', '발별(1~8번)', '정확도_미참여', '스탠스', '드로우', '앵커', '자세_미참여',
-    '성실한기록', '심리조절기법', '삶과연계', '성찰_미참여', '정확도점수', '자세점수', '성찰점수', '총점',
+    '성실한기록', '심리조절기법', '삶과연계', '성찰_미참여', '정확도점수', '자세점수', '성찰점수', '총점', '메모',
   ];
+  const cell = (v) => { const t = String(v ?? ''); return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   const lines = [header.join(',')];
   for (const r of rows) {
     lines.push([
@@ -54,7 +55,7 @@ export function buildGradesCsv(rows) {
       (r.shots || []).map((hit) => (hit ? 'O' : 'X')).join(''), r.accAbsent ? '1' : '0',
       r.stance ? '1' : '0', r.draw ? '1' : '0', r.anchor ? '1' : '0', r.posAbsent ? '1' : '0',
       r.sincerity, r.technique, r.lifelink, r.refAbsent ? '1' : '0',
-      r.accuracy, r.posture, r.reflection, r.total,
+      r.accuracy, r.posture, r.reflection, r.total, cell(r.memo),
     ].join(','));
   }
   return lines.join('\n');

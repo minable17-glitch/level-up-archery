@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   adminListStudents, adminListArcheryGrades, adminUpsertArcheryGrade,
-  adminListAssessmentResults, adminListVideoSubmissions,
+  adminListAssessmentResults, adminListVideoSubmissions, adminListGradeMemos, adminSetGradeMemo,
 } from '../lib/api';
 import { VIDEO_KINDS, kindOf } from '../lib/videoKinds';
 import DriveConnect from './DriveConnect';
@@ -80,7 +80,52 @@ function TheaterMedia() {
   );
 }
 
-function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, onBack, onNext, students = [], onChangeVideo = null, focus = 'all', theater = false, onTheater = null, prefetch = null }) {
+// 학생별 메모(선생님만 봄). 쓰고 잠깐 멈추면 자동 저장, 화면을 떠날 때 남은 것도 저장.
+function MemoBox({ studentId, initial = '', onSaved, compact = false }) {
+  const [text, setText] = useState(initial);
+  const [status, setStatus] = useState(''); // '' | saving | saved | error
+  const [err, setErr] = useState('');
+  const pending = useRef(null);
+  const timer = useRef(null);
+  const saveRef = useRef(null);
+  async function save() {
+    clearTimeout(timer.current);
+    if (pending.current == null) return;
+    const v = pending.current;
+    pending.current = null;
+    setStatus('saving');
+    try { await adminSetGradeMemo(studentId, v); onSaved?.(studentId, v.trim() ? v : ''); setStatus('saved'); setErr(''); }
+    catch (e) { setStatus('error'); setErr(e?.message || '메모 저장 실패'); }
+  }
+  useEffect(() => { saveRef.current = save; });
+  useEffect(() => () => { saveRef.current?.(); }, []);
+  function change(v) {
+    setText(v);
+    pending.current = v;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => saveRef.current?.(), 800);
+  }
+  return (
+    <div className={`memo-box${compact ? ' compact' : ''}`}>
+      <textarea
+        value={text}
+        onChange={(e) => change(e.target.value)}
+        onBlur={() => saveRef.current?.()}
+        rows={compact ? 1 : 3}
+        maxLength={2000}
+        placeholder="📝 메모 (나만 보여요) — 예: 3번째 발 앵커 흔들림, 재촬영 필요"
+        aria-label="채점 메모"
+      />
+      {(status || err) && (
+        <span className={`memo-status${status === 'error' ? ' err' : ''}`}>
+          {status === 'saving' ? '메모 저장 중…' : status === 'saved' ? '✓ 메모 저장됨' : err}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, onBack, onNext, students = [], onChangeVideo = null, focus = 'all', theater = false, onTheater = null, prefetch = null, memo = '', onMemoSaved = null }) {
   const [g, setG] = useState(initialGrade);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -200,6 +245,7 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
             </div>
           )}
           {accDock && <ShotMarker marks={g.shots} onChange={setMarks} compact />}
+          <MemoBox studentId={studentId} initial={memo} onSaved={onMemoSaved} compact />
           <div className="row" style={{ alignItems: 'center', gap: 8, marginTop: 8 }}>
             <span className="muted" style={{ fontSize: 12, flex: 1 }}>
               {auto === 'saving' ? '저장 중…' : auto === 'saved' ? '✓ 자동 저장됨' : auto === 'error' ? '⚠️ 자동 저장 실패' : '누르면 자동 저장돼요'}
@@ -253,6 +299,13 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
         )}
       </div>}
 
+      {!dock && (
+        <div className="card">
+          <h2 style={{ marginTop: 0 }}>📝 메모</h2>
+          <MemoBox studentId={studentId} initial={memo} onSaved={onMemoSaved} />
+        </div>
+      )}
+
       <div className="card">
         <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <h2 style={{ margin: 0 }}>{focus === 'record' ? `정확도 ${accuracy} / 10 · 총점` : focus === 'posture' ? `자세 ${posture} / 5 · 총점` : '총점'}</h2>
@@ -299,6 +352,7 @@ export default function AdminGrading({ classId }) {
   const pickFocus = (f) => { setFocus(f); try { localStorage.setItem('archery_grading_focus', f); } catch { /* 무시 */ } };
   const [students, setStudents] = useState([]);
   const [gradesByStudent, setGradesByStudent] = useState({});
+  const [memos, setMemos] = useState({}); // 학생 id → 메모
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedStudent, setSelectedStudent] = useState(null);
@@ -315,6 +369,7 @@ export default function AdminGrading({ classId }) {
         if (cancelled) return;
         setStudents(s);
         setGradesByStudent(Object.fromEntries(grades.map((g) => [g.student_id, g])));
+        adminListGradeMemos(classId).then((r) => { if (!cancelled) setMemos(r.memos); }).catch(() => {});
       } catch (err) {
         if (!cancelled) setError(err.message || '명단을 불러오지 못했어요.');
       } finally {
@@ -400,6 +455,7 @@ export default function AdminGrading({ classId }) {
         ...state,
         accuracy: grade ? grade.accuracy_score : '', posture: grade ? grade.posture_score : '', reflection: grade ? grade.reflection_score : '',
         total: grade ? grade.total_score : '',
+        memo: memos[s.student_id] || '',
       };
     });
     const csv = buildGradesCsv(rows);
@@ -437,6 +493,8 @@ export default function AdminGrading({ classId }) {
         focus={focus}
         theater={theater}
         onTheater={setTheater}
+        memo={memos[selectedStudent.student_id] || ''}
+        onMemoSaved={(id, m) => setMemos((prev) => { const n = { ...prev }; if (m) n[id] = m; else delete n[id]; return n; })}
         prefetch={nv?.drive_file_id ? { fileId: nv.drive_file_id, size: nv.size_bytes || 0 } : null}
         onSaved={handleSaved}
         onBack={() => { setTheater(false); setSelectedStudent(null); setInitialGrade(null); }}
@@ -473,7 +531,7 @@ export default function AdminGrading({ classId }) {
         <>
           <div className="scroll-x">
             <table className="admin-table">
-              <thead><tr><th>학번</th><th>이름</th><th>영상</th>{focus !== 'posture' && <th>정확도</th>}{focus !== 'record' && <th>자세</th>}{focus === 'all' && <th>성찰</th>}<th>총점</th></tr></thead>
+              <thead><tr><th>학번</th><th>이름</th><th>영상</th>{focus !== 'posture' && <th>정확도</th>}{focus !== 'record' && <th>자세</th>}{focus === 'all' && <th>성찰</th>}<th>총점</th><th>메모</th></tr></thead>
               <tbody>
                 {students.map((s) => {
                   const grade = gradesByStudent[s.student_id];
@@ -489,6 +547,7 @@ export default function AdminGrading({ classId }) {
                       {focus !== 'record' && <td>{grade ? grade.posture_score : '-'}</td>}
                       {focus === 'all' && <td>{grade ? grade.reflection_score : '-'}</td>}
                       <td><b>{grade ? grade.total_score : '-'}</b></td>
+                      <td className="memo-cell" title={memos[s.student_id] || ''}>{memos[s.student_id] || ''}</td>
                     </tr>
                   );
                 })}

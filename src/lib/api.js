@@ -493,6 +493,20 @@ export async function adminDeleteVideoSubmission(id) {
   return data;
 }
 
+// 채점 메모(선생님만). SQL을 아직 안 돌렸으면 missing: true
+export async function adminListGradeMemos(classId) {
+  const { data, error } = await supabase.rpc('admin_list_grade_memos', { p_class_id: classId });
+  if (error) return { missing: true, memos: {} };
+  return { missing: false, memos: Object.fromEntries((data || []).map((m) => [m.student_id, m.memo])) };
+}
+export async function adminSetGradeMemo(studentId, memo) {
+  const { error } = await supabase.rpc('admin_set_grade_memo', { p_student_id: studentId, p_memo: memo });
+  if (error) {
+    if (/admin_set_grade_memo|function|schema cache/i.test(error.message || '')) throw new Error('메모 저장 준비가 안 됐어요 — 새 SQL(채점 메모)을 먼저 실행해 주세요.');
+    throw error;
+  }
+}
+
 export async function adminListArcheryGrades(classId) {
   const { data, error } = await supabase.rpc('admin_list_archery_grades', { p_class_id: classId });
   if (error) throw error;
