@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   adminListStudents, adminListArcheryGrades, adminUpsertArcheryGrade,
   adminListAssessmentResults, adminListVideoSubmissions, adminListGradeMemos, adminSetGradeMemo,
+  adminMarkVideoReviewed,
 } from '../lib/api';
 import { VIDEO_KINDS, kindOf } from '../lib/videoKinds';
 import DriveConnect from './DriveConnect';
@@ -136,8 +137,19 @@ function MemoBox({ studentId, initial = '', onSaved, compact = false }) {
   );
 }
 
-function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, onBack, onNext, students = [], onChangeVideo = null, focus = 'all', theater = false, onTheater = null, prefetch = null, memo = '', onMemoSaved = null, onFocus = null }) {
+function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, onBack, onNext, students = [], onChangeVideo = null, focus = 'all', theater = false, onTheater = null, prefetch = null, memo = '', onMemoSaved = null, onFocus = null, onMarkReviewed = null }) {
   const [g, setG] = useState(initialGrade);
+  // 지금 보는 영상 + 채점하면 그 영상에 「평가함」 자동 표시(자세 체크 → 자세평가 영상, O/X → 기록 영상)
+  const currentVideoRef = useRef(null);
+  const markedRef = useRef(new Set());
+  function autoMark(kind) {
+    if (!onMarkReviewed) return;
+    const cur = currentVideoRef.current;
+    const v = cur && (!kind || kindOf(cur) === kind) ? cur : kind ? videos.find((x) => kindOf(x) === kind) : null;
+    if (!v || v.reviewed_at || markedRef.current.has(v.id)) return;
+    markedRef.current.add(v.id); // 실패해도(SQL 전) 같은 영상으로 계속 요청하지 않게
+    onMarkReviewed(v, true).catch(() => {});
+  }
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -165,6 +177,9 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
 
   function set(patch) {
     setSaved(false);
+    const keys = Object.keys(patch);
+    if (keys.some((k) => ['stance', 'draw', 'anchor', 'posAbsent'].includes(k))) autoMark('posture');
+    if (keys.some((k) => ['shots', 'hits', 'accAbsent'].includes(k))) autoMark('record');
     setG((cur) => {
       const next = { ...cur, ...patch };
       pendingRef.current = next;
@@ -205,6 +220,7 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
   async function handleSave(goNext) {
     const empty = g.shots.filter((x) => x == null).length;
     if (showAcc && !g.accAbsent && empty > 0 && !window.confirm(`아직 ${empty}발을 입력하지 않았어요. 입력 안 한 발은 불발로 저장할까요?`)) return;
+    autoMark(null);
     clearTimeout(timerRef.current);
     pendingRef.current = null;
     setSaving(true);
@@ -231,7 +247,8 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
         </h2>
       </div>
 
-      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} students={students} onChanged={onChangeVideo} initialKind={focus === 'all' ? null : focus} compactVideo onTheater={dock && onTheater ? () => onTheater(true) : null} prefetch={prefetch} />}
+      {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} students={students} onChanged={onChangeVideo} initialKind={focus === 'all' ? null : focus} compactVideo onTheater={dock && onTheater ? () => onTheater(true) : null} prefetch={prefetch}
+        onSelect={(v) => { currentVideoRef.current = v; }} onReviewed={onMarkReviewed} />}
       {videos.length === 0 && focus !== 'all' && <div className="card muted">이 학생은 아직 영상을 내지 않았어요.</div>}
 
       {showAcc && <div className="card">
@@ -279,7 +296,7 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
               {auto === 'saving' ? '저장 중…' : auto === 'saved' ? '✓ 자동 저장됨' : auto === 'error' ? '⚠️ 자동 저장 실패' : '누르면 자동 저장돼요'}
             </span>
             {onNext && (!accDock || g.shots.every((x) => x != null)) && (
-              <button className="btn btn-accent" type="button" onClick={async () => { await flushAuto(); onNext(); }} style={{ padding: '8px 14px' }}>
+              <button className="btn btn-accent" type="button" onClick={async () => { autoMark(null); await flushAuto(); onNext(); }} style={{ padding: '8px 14px' }}>
                 다음 학생 ▶
               </button>
             )}
@@ -433,9 +450,25 @@ export default function AdminGrading({ classId }) {
   const videosByStudent = {};
   for (const v of videos) (videosByStudent[v.student_id] ||= []).push(v);
 
+  // 평가한 영상 표시(바로 화면에 반영하고, 실패하면 되돌림)
+  async function markReviewed(video, reviewed = true) {
+    if (!video || (reviewed && video.reviewed_at)) return;
+    const prev = video.reviewed_at || null;
+    const put = (at) => setVideos((vs) => vs.map((v) => (v.id === video.id ? { ...v, reviewed_at: at } : v)));
+    put(reviewed ? new Date().toISOString() : null);
+    try { put(await adminMarkVideoReviewed(video.id, reviewed)); setReviewErr(''); }
+    catch (e) { put(prev); if (/SQL/.test(e?.message || '')) setReviewErr(e.message); throw e; }
+  }
+  const unseen = (sid, kind = null) => (videosByStudent[sid] || []).some((v) => !v.reviewed_at && (!kind || kindOf(v) === kind));
+  const [onlyUnseen, setOnlyUnseen] = useState(false);
+  const [reviewErr, setReviewErr] = useState('');
+
   // 다음 학생: 전체 채점이면 "영상은 냈는데 아직 채점 안 한" 학생, 정확도/자세만이면 그 영상을 낸 다음 학생
   function nextStudentAfter(studentId) {
     const after = students.slice(students.findIndex((s) => s.student_id === studentId) + 1);
+    // 아직 평가 안 한 영상이 있는 다음 학생이 먼저
+    const fresh = after.find((s) => unseen(s.student_id, focus === 'all' ? null : focus));
+    if (fresh) return fresh;
     if (focus !== 'all') return after.find((s) => (videosByStudent[s.student_id] || []).some((v) => kindOf(v) === focus)) || after[0] || null;
     return after.find((s) => videosByStudent[s.student_id]?.length && !gradesByStudent[s.student_id]) || after[0] || null;
   }
@@ -523,6 +556,7 @@ export default function AdminGrading({ classId }) {
         onTheater={setTheater}
         memo={memos[selectedStudent.student_id] || ''}
         onFocus={pickFocus}
+        onMarkReviewed={markReviewed}
         onMemoSaved={(id, m) => setMemos((prev) => { const n = { ...prev }; if (m) n[id] = m; else delete n[id]; return n; })}
         prefetch={nv?.drive_file_id ? { fileId: nv.drive_file_id, size: nv.size_bytes || 0 } : null}
         onSaved={handleSaved}
@@ -549,10 +583,14 @@ export default function AdminGrading({ classId }) {
         </p>
       )}
       <p className="muted" style={{ marginTop: 0, fontSize: 13 }}>학생을 눌러 채점하세요. 저장은 학생별로 덮어쓰기 돼요(다시 열어서 고칠 수 있어요).</p>
-      <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+      {reviewErr && <div className="msg msg-error" style={{ marginBottom: 8, fontSize: 13 }}>⚠️ {reviewErr}</div>}
+      <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
         <span className="muted" style={{ fontSize: 12.5 }}>
           영상 {videos.length}개{videosAt ? ` · ${String(videosAt.getHours()).padStart(2, '0')}:${String(videosAt.getMinutes()).padStart(2, '0')}:${String(videosAt.getSeconds()).padStart(2, '0')} 기준 (30초마다 자동)` : ''}
         </span>
+        <button type="button" className={`pill ${onlyUnseen ? 'active' : ''}`} style={{ padding: '6px 10px', fontSize: 12.5 }} onClick={() => setOnlyUnseen((v) => !v)}>
+          👀 안 본 영상만{(() => { const n = students.filter((s) => unseen(s.student_id, focus === 'all' ? null : focus)).length; return n ? ` (${n}명)` : ''; })()}
+        </button>
         <button type="button" className="btn btn-outline" style={{ padding: '6px 10px', fontSize: 12.5 }} onClick={refreshVideos} disabled={refreshing}>{refreshing ? '불러오는 중...' : '🔄 새로고침'}</button>
       </div>
       {students.length === 0 && <p className="muted">아직 등록된 학생이 없어요.</p>}
@@ -566,12 +604,23 @@ export default function AdminGrading({ classId }) {
                   const grade = gradesByStudent[s.student_id];
                   const theirs = videosByStudent[s.student_id] || [];
                   // 종류별 개수(같은 종류를 두 번 낸 학생은 숫자로 — 잘못 낸 영상이 섞였는지 보기 쉽게)
-                  const kindsIn = VIDEO_KINDS.filter((k) => focus === 'all' || k.key === focus).map((k) => { const n = theirs.filter((v) => kindOf(v) === k.key).length; return n ? `${k.icon}${n > 1 ? n : ''}` : ''; }).join('');
+                  // 종류별: 낸 개수 + 평가했으면 ✓, 아직 안 본 영상이 있으면 「안 봄」
+                  const kindsIn = VIDEO_KINDS.filter((k) => focus === 'all' || k.key === focus).map((k) => {
+                    const of = theirs.filter((v) => kindOf(v) === k.key);
+                    if (!of.length) return null;
+                    const done = of.every((v) => v.reviewed_at);
+                    return (
+                      <span key={k.key} className={`vk ${done ? 'done' : 'new'}`} title={`${k.label} ${of.length}개 · ${done ? '평가함' : '아직 안 본 영상 있음'}`}>
+                        {k.icon}{of.length > 1 ? of.length : ''}{done ? '✓' : ''}
+                      </span>
+                    );
+                  }).filter(Boolean);
+                  if (onlyUnseen && !unseen(s.student_id, focus === 'all' ? null : focus)) return null;
                   return (
                     <tr key={s.student_id} onClick={() => openStudent(s)} style={{ cursor: 'pointer' }}>
                       <td>{s.student_number}</td>
                       <td style={{ textDecoration: 'underline' }}>{s.name}</td>
-                      <td title="🧍 자세평가 영상 · 🎯 기록 영상 (숫자는 낸 개수)">{kindsIn || '-'}</td>
+                      <td>{kindsIn.length ? kindsIn : '-'}</td>
                       {focus !== 'posture' && <td>{grade ? `${grade.accuracy_score}${Array.isArray(grade.shots) ? ` (${grade.shots.map((x) => (x == null ? '·' : x ? 'O' : 'X')).join('')})` : ''}` : '-'}</td>}
                       {focus !== 'record' && <td>{grade ? grade.posture_score : '-'}</td>}
                       {focus === 'all' && <td>{grade ? grade.reflection_score : '-'}</td>}

@@ -807,3 +807,15 @@ body.theater .shot-dock {
 .ai-chips { display: flex; gap: 6px; }
 .ai-chips .ai-chip { flex: 1; border: none; cursor: pointer; padding: 5px 4px; }
 .shot-dock-spacer { height: 300px; }
+
+/* 평가한 영상 표시 */
+.vk { display: inline-block; margin-right: 4px; padding: 1px 5px; border-radius: 7px; font-size: 13px; white-space: nowrap; }
+.vk.done { background: #e3f3ea; color: #1f7a4f; font-weight: 700; }
+.vk.new { background: #fff1dc; outline: 1.5px solid #f0b45a; }
+.rv-tag { margin-left: 5px; font-size: 11px; font-weight: 800; padding: 1px 5px; border-radius: 6px; }
+.rv-tag.done { background: #e3f3ea; color: #1f7a4f; }
+.rv-tag.new { background: #fff1dc; color: #a15c00; }
+.review-line { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; padding: 6px 10px; border-radius: 10px; background: #fff7ea; font-size: 12.5px; color: #7a4b00; }
+.review-line.done { background: #e9f6ef; color: #1f7a4f; }
+.review-line span { flex: 1; }
+.review-line .btn { padding: 4px 9px; font-size: 12px; white-space: nowrap; }

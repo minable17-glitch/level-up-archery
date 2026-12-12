@@ -1729,3 +1729,26 @@ begin
 end;
 $$;
 grant execute on function admin_list_grade_memos(uuid) to anon, authenticated;
+
+-- ── 평가한 영상 표시(선생님이 채점하면서 본 영상) ──
+alter table video_submissions add column if not exists reviewed_at timestamptz;
+
+create or replace function admin_mark_video_reviewed(p_id uuid, p_reviewed boolean default true)
+returns timestamptz
+language plpgsql security definer set search_path = public, extensions as $$
+declare
+  v_row video_submissions%rowtype;
+begin
+  select * into v_row from video_submissions where video_submissions.id = p_id;
+  if v_row.id is null then
+    raise exception '영상 기록을 찾을 수 없어요';
+  end if;
+  perform assert_student_owner(v_row.student_id);
+  update video_submissions
+    set reviewed_at = case when p_reviewed then coalesce(v_row.reviewed_at, now()) else null end
+    where video_submissions.id = p_id
+    returning reviewed_at into v_row.reviewed_at;
+  return v_row.reviewed_at;
+end;
+$$;
+grant execute on function admin_mark_video_reviewed(uuid, boolean) to anon, authenticated;

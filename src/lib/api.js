@@ -487,6 +487,16 @@ export async function adminListVideoSubmissions(classId) {
 }
 
 // 기록을 지우고 그 영상의 드라이브 파일 id를 돌려준다.
+// 평가한 영상 표시(reviewed=false 면 표시 지우기). 돌려주는 값: 표시된 시각(지우면 null)
+export async function adminMarkVideoReviewed(id, reviewed = true) {
+  const { data, error } = await supabase.rpc('admin_mark_video_reviewed', { p_id: id, p_reviewed: reviewed });
+  if (error) {
+    if (/admin_mark_video_reviewed|function|schema cache|reviewed_at/i.test(error.message || '')) throw new Error('평가 표시 준비가 안 됐어요 — 새 SQL(평가한 영상 표시)을 먼저 실행해 주세요.');
+    throw error;
+  }
+  return data;
+}
+
 export async function adminDeleteVideoSubmission(id) {
   const { data, error } = await supabase.rpc('admin_delete_video_submission', { p_id: id });
   if (error) throw error;

@@ -174,7 +174,7 @@ function DrivePlayer({ fileId, size = 0, compact = false, onTheater = null, pref
 }
 
 // 선생님 채점 화면 위쪽: 학생이 낸 영상 보기·지우기(자세평가 영상 / 기록 영상 따로). videos 는 최신순.
-export default function VideoReview({ videos, onDeleted, students = [], onChanged = null, initialKind = null, compactVideo = false, onKindChange = null, onTheater = null, prefetch = null }) {
+export default function VideoReview({ videos, onDeleted, students = [], onChanged = null, initialKind = null, compactVideo = false, onKindChange = null, onTheater = null, prefetch = null, onSelect = null, onReviewed = null }) {
   // 채점 순서(① 정확도 → ② 자세)에 맞춰 기록 영상부터, 없으면 자세평가 영상부터
   const [kind, setKind] = useState(() => initialKind || (videos.some((v) => kindOf(v) === 'record') ? 'record' : 'posture'));
   const [selectedId, setSelectedId] = useState(null);
@@ -183,6 +183,17 @@ export default function VideoReview({ videos, onDeleted, students = [], onChange
   const [moveOpen, setMoveOpen] = useState(false);
   const list = videos.filter((v) => kindOf(v) === kind);
   const selected = list.find((v) => v.id === selectedId) || list[0] || null;
+  // 지금 보는 영상을 채점 화면에 알려 줌(채점하면 이 영상에 「평가함」 표시)
+  const selectedKey = selected?.id || null;
+  useEffect(() => { onSelect?.(selected); }, [selectedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [reviewBusy, setReviewBusy] = useState(false);
+  async function toggleReviewed() {
+    if (!selected || !onReviewed) return;
+    setReviewBusy(true);
+    try { await onReviewed(selected, !selected.reviewed_at); }
+    catch (e) { window.alert(e?.message || '표시하지 못했어요.'); }
+    finally { setReviewBusy(false); }
+  }
 
   async function remove() {
     if (!selected) return;
@@ -229,6 +240,11 @@ export default function VideoReview({ videos, onDeleted, students = [], onChange
         {VIDEO_KINDS.map((k) => (
           <button key={k.key} type="button" className={`pill ${kind === k.key ? 'active' : ''}`} onClick={() => { setKind(k.key); setSelectedId(null); onKindChange?.(k.key); }}>
             {k.icon} {k.label} ({videos.filter((v) => kindOf(v) === k.key).length})
+            {(() => {
+              const of = videos.filter((v) => kindOf(v) === k.key);
+              if (!of.length || !onReviewed) return null;
+              return of.every((v) => v.reviewed_at) ? <span className="rv-tag done">✓</span> : <span className="rv-tag new">안 봄</span>;
+            })()}
           </button>
         ))}
       </div>
@@ -238,7 +254,7 @@ export default function VideoReview({ videos, onDeleted, students = [], onChange
           <select value={selected.id} onChange={(e) => setSelectedId(e.target.value)}>
             {list.map((v, i) => (
               <option key={v.id} value={v.id}>
-                {i === 0 ? '최신 · ' : ''}{formatWhen(v.created_at)}{v.size_bytes ? ` · ${Math.round((v.size_bytes / MB) * 10) / 10}MB` : ''}{byFriend(v) ? ' · 친구 폰' : byPublic(v) ? ' · 로그인 없이' : ''}
+                {i === 0 ? '최신 · ' : ''}{formatWhen(v.created_at)}{v.size_bytes ? ` · ${Math.round((v.size_bytes / MB) * 10) / 10}MB` : ''}{byFriend(v) ? ' · 친구 폰' : byPublic(v) ? ' · 로그인 없이' : ''}{onReviewed ? (v.reviewed_at ? ' · ✓평가함' : ' · 안 봄') : ''}
               </option>
             ))}
           </select>
@@ -248,6 +264,14 @@ export default function VideoReview({ videos, onDeleted, students = [], onChange
         <>
           {byFriend(selected) && <p className="muted" style={{ fontSize: 12.5, margin: '0 0 6px' }}>📱 {selected.submitted_by_name || '다른 학생'} 폰으로 낸 영상이에요.</p>}
           {byPublic(selected) && <p className="muted" style={{ fontSize: 12.5, margin: '0 0 6px' }}>📋 로그인 없이 명렬표에서 이름을 골라 낸 영상이에요.</p>}
+          {onReviewed && (
+            <div className={`review-line${selected.reviewed_at ? ' done' : ''}`}>
+              <span>{selected.reviewed_at ? `✓ 평가한 영상 · ${formatWhen(selected.reviewed_at)}` : '아직 평가 안 한 영상 — 채점하면 자동으로 「평가함」 표시돼요'}</span>
+              <button type="button" className="btn btn-outline" disabled={reviewBusy} onClick={toggleReviewed}>
+                {selected.reviewed_at ? '표시 지우기' : '✓ 평가함'}
+              </button>
+            </div>
+          )}
           <DrivePlayer key={selected.id} fileId={selected.drive_file_id} size={selected.size_bytes || 0} compact={compactVideo} onTheater={onTheater} prefetch={prefetch} />
           <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
             {onChanged && (
