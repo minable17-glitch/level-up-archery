@@ -43,3 +43,26 @@ export function loadPoseLandmarkerForVideo() {
   }
   return videoLoaderPromise;
 }
+
+// 채점용 영상 분석(선생님 화면): 더 정확한 full 모델. 프레임을 띄엄띄엄 보므로 장면마다 따로(IMAGE) 찾는다
+// (VIDEO 모드는 앞 장면 위치를 이어받아 오차가 점점 쌓이는 것을 확인함).
+const MODEL_FULL_URL =
+  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task';
+let analysisLoaderPromise = null;
+export function loadPoseLandmarkerForAnalysis() {
+  if (!analysisLoaderPromise) {
+    analysisLoaderPromise = (async () => {
+      const { PoseLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision');
+      const vision = await FilesetResolver.forVisionTasks(WASM_URL);
+      return PoseLandmarker.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: MODEL_FULL_URL, delegate: 'CPU' },
+        runningMode: 'IMAGE',
+        numPoses: 1,
+      });
+    })().catch((err) => {
+      analysisLoaderPromise = null;
+      throw err;
+    });
+  }
+  return analysisLoaderPromise;
+}

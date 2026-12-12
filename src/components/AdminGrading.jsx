@@ -8,6 +8,7 @@ import DriveConnect from './DriveConnect';
 import VideoReview from './VideoReview';
 import ShotMarker from './ShotMarker';
 import PostureToggles from './PostureToggles';
+import AiPostureSuggest from './AiPostureSuggest';
 import { scoreAccuracy, scorePosture, scoreReflection, buildGradesCsv } from '../lib/archeryScore';
 
 const SHOT_COUNT = 8;
@@ -185,6 +186,17 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
   // 화면 아래 입력판: 자세·정확도 둘 다(보는 영상 종류와 상관없이 영상 보면서 바로 누르게)
   const dock = accDock || posDock;
 
+  // 아래 고정 채점 칸 높이만큼 빈칸을 둬서, 맨 아래 내용(총점·저장)이 가려지지 않게
+  const dockRef = useRef(null);
+  const [dockH, setDockH] = useState(300);
+  useEffect(() => {
+    const el = dockRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => setDockH(Math.ceil(el.getBoundingClientRect().height) + 16));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [dock]);
+
   const accuracy = scoreAccuracy(g.hits, g.accAbsent);
   const posture = scorePosture(g.stance, g.draw, g.anchor, g.posAbsent);
   const reflection = scoreReflection(g.sincerity, g.technique, g.lifelink, g.refAbsent);
@@ -242,7 +254,7 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
         </>
       )}
       {dock && (
-        <div className="shot-dock">
+        <div className="shot-dock" ref={dockRef}>
           {theater && <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 8 }}>{student.student_number} {student.name}</div>}
           {theater && <TheaterMedia />}
           {posDock && (
@@ -252,6 +264,7 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
                 <b>자세 {posture} / 5</b>
               </div>
               <PostureToggles g={g} onToggle={togglePosture} compact keys mediaKeys={!accDock} />
+              {videos.length > 0 && <AiPostureSuggest g={g} onApply={set} compact />}
             </div>
           )}
           {accDock && <ShotMarker marks={g.shots} onChange={setMarks} compact />}
@@ -339,7 +352,7 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
           </button>
         </div>
       </div>
-      {dock && <div className="shot-dock-spacer" />}
+      {dock && <div className="shot-dock-spacer" style={{ height: dockH }} />}
     </div>
   );
 }

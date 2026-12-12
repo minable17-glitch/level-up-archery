@@ -140,7 +140,7 @@ function DrivePlayer({ fileId, size = 0, compact = false, onTheater = null, pref
   return (
     <>
       {/* 채점 화면에서는 기본 전체화면(채점 칸이 가려짐) 대신 「크게 보기」 */}
-      <video ref={videoRef} className={`video-box${compact ? ' compact' : ''}`} src={url} controls playsInline preload="auto" onLoadedMetadata={onLoadedMetadata} onError={onVideoError} onPlay={onPlay} onWaiting={maybeHold} {...(onTheater ? { controlsList: 'nofullscreen', disablePictureInPicture: true } : {})} />
+      <video ref={videoRef} data-file-id={fileId} className={`video-box${compact ? ' compact' : ''}`} src={url} controls playsInline preload="auto" onLoadedMetadata={onLoadedMetadata} onError={onVideoError} onPlay={onPlay} onWaiting={maybeHold} {...(onTheater ? { controlsList: 'nofullscreen', disablePictureInPicture: true } : {})} />
       {hold && (
         <div className="stream-hold" role="status">
           <span>⏳ 인터넷이 영상보다 느려요. 끊기지 않게 <b>약 {hold.wait}초</b> 더 받고 자동으로 재생할게요.</span>
