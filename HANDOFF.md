@@ -457,3 +457,12 @@ supabase/schema.sql            전체 스키마 + RPC 함수 (Supabase SQL Edito
   - 「다음 학생」은 안 본 영상이 있는 다음 학생을 먼저 고른다.
 - 테스트: `review-test.cjs`(12개 확인). 로컬 Postgres: 두 번 실행해도 문제없음, 표시·지우기, 다른 선생님은 거부.
 - 12/12 미제출 명단은 드라이브 파일 이름(`학번_이름_자세|기록_시각`, 휴지통 제외)을 명렬표(sheet.json 188명)와 맞춰서 뽑았다. 원본 파일: scratchpad `drive/status.json`.
+
+## 30. 채점 칸에서 볼 영상 바꾸기 (12/12)
+- 채점 칸(아래 고정 칸, 크게 보기의 옆·아래 칸) 맨 위에 「🧍 자세평가 영상 / 🎯 기록 영상」 버튼을 달았다. 지금 보는 종류는 색이 채워지고, 그 종류 영상이 없으면 "없음"으로 눌리지 않는다.
+- 동작 방식:
+  - GradingForm이 `kindReq {kind, at}`를 보낸다.
+  - VideoReview는 `requestKind`를 받아, 렌더 중 상태를 맞추는 방식(effect 안 씀)으로 탭을 바꾼다.
+  - 바뀐 종류는 `onSelect`/`onKindChange`로 `viewKind`에 다시 들어온다.
+  - 크게 보기는 그대로 유지된다(새 영상 요소에도 크게 보기 CSS가 그대로 적용됨).
+- 테스트: `kind-test.cjs`(PC·폰, 12개 확인).

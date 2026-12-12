@@ -174,10 +174,17 @@ function DrivePlayer({ fileId, size = 0, compact = false, onTheater = null, pref
 }
 
 // 선생님 채점 화면 위쪽: 학생이 낸 영상 보기·지우기(자세평가 영상 / 기록 영상 따로). videos 는 최신순.
-export default function VideoReview({ videos, onDeleted, students = [], onChanged = null, initialKind = null, compactVideo = false, onKindChange = null, onTheater = null, prefetch = null, onSelect = null, onReviewed = null }) {
+export default function VideoReview({ videos, onDeleted, students = [], onChanged = null, initialKind = null, compactVideo = false, onKindChange = null, onTheater = null, prefetch = null, onSelect = null, onReviewed = null, requestKind = null }) {
   // 채점 순서(① 정확도 → ② 자세)에 맞춰 기록 영상부터, 없으면 자세평가 영상부터
   const [kind, setKind] = useState(() => initialKind || (videos.some((v) => kindOf(v) === 'record') ? 'record' : 'posture'));
   const [selectedId, setSelectedId] = useState(null);
+  // 채점 칸(크게 보기 옆 칸)에서 「자세평가 영상 / 기록 영상」을 바꾸라고 하면 따름
+  const [lastReq, setLastReq] = useState(0);
+  if (requestKind?.at && requestKind.at !== lastReq && requestKind.kind) {
+    setLastReq(requestKind.at);
+    setKind(requestKind.kind);
+    setSelectedId(null);
+  }
   const [deleting, setDeleting] = useState(false);
   const [fixing, setFixing] = useState('');
   const [moveOpen, setMoveOpen] = useState(false);

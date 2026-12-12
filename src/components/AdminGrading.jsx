@@ -142,6 +142,8 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
   // 지금 보는 영상 + 채점하면 그 영상에 「평가함」 자동 표시(자세 체크 → 자세평가 영상, O/X → 기록 영상)
   const currentVideoRef = useRef(null);
   const markedRef = useRef(new Set());
+  const [viewKind, setViewKind] = useState(null); // 지금 보는 영상 종류
+  const [kindReq, setKindReq] = useState(null);
   function autoMark(kind) {
     if (!onMarkReviewed) return;
     const cur = currentVideoRef.current;
@@ -248,7 +250,8 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
       </div>
 
       {videos.length > 0 && <VideoReview videos={videos} onDeleted={onDeleteVideo} students={students} onChanged={onChangeVideo} initialKind={focus === 'all' ? null : focus} compactVideo onTheater={dock && onTheater ? () => onTheater(true) : null} prefetch={prefetch}
-        onSelect={(v) => { currentVideoRef.current = v; }} onReviewed={onMarkReviewed} />}
+        onSelect={(v) => { currentVideoRef.current = v; if (v) setViewKind(kindOf(v)); }} onReviewed={onMarkReviewed}
+        onKindChange={setViewKind} requestKind={kindReq} />}
       {videos.length === 0 && focus !== 'all' && <div className="card muted">이 학생은 아직 영상을 내지 않았어요.</div>}
 
       {showAcc && <div className="card">
@@ -273,6 +276,20 @@ function GradingForm({ student, initialGrade, videos, onDeleteVideo, onSaved, on
       {dock && (
         <div className="shot-dock" ref={dockRef}>
           {theater && <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 8 }}>{student.student_number} {student.name}</div>}
+          {videos.length > 0 && (
+            <div className="dock-kinds" role="group" aria-label="볼 영상 고르기">
+              {VIDEO_KINDS.map((k) => {
+                const n = videos.filter((v) => kindOf(v) === k.key).length;
+                return (
+                  <button key={k.key} type="button" disabled={!n}
+                    className={`dock-kind ${k.key}${viewKind === k.key ? ' on' : ''}`}
+                    onClick={() => setKindReq({ kind: k.key, at: Date.now() })}>
+                    {k.icon} {k.label}{n ? '' : ' 없음'}
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {theater && <TheaterMedia />}
           {posDock && (
             <div style={{ marginBottom: accDock ? 10 : 0, paddingBottom: accDock ? 10 : 0, borderBottom: accDock ? '1px solid #ece9e0' : 'none' }}>
