@@ -24,7 +24,8 @@ const FOCUS = [
 const DEFAULT_GRADE = {
   hits: 0, shots: NO_SHOTS, accAbsent: false,
   stance: false, draw: false, anchor: false, posAbsent: false,
-  sincerity: 0, technique: 0, lifelink: 0, refAbsent: false,
+  // 성찰(양궁 성장일지)은 기본 만점(2·2·2 → 5점). 학생별로 직접 낮출 수 있음.
+  sincerity: 2, technique: 2, lifelink: 2, refAbsent: false,
 };
 
 // 발별 기록이 없던 예전 저장값은 명중 발수만큼 앞에서부터 명중으로 채워 보여준다.

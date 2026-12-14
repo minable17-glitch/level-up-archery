@@ -466,3 +466,11 @@ supabase/schema.sql            전체 스키마 + RPC 함수 (Supabase SQL Edito
   - 바뀐 종류는 `onSelect`/`onKindChange`로 `viewKind`에 다시 들어온다.
   - 크게 보기는 그대로 유지된다(새 영상 요소에도 크게 보기 CSS가 그대로 적용됨).
 - 테스트: `kind-test.cjs`(PC·폰, 12개 확인).
+
+## 31. 성찰(양궁 성장일지) 전원 만점 (12/14)
+- 선생님 요청: "양궁 성장일지는 다 만점으로 체크".
+- 앱: `AdminGrading.jsx`의 `DEFAULT_GRADE` 성찰 기본값을 0·0·0에서 **2·2·2(5점)**로 바꿨다. 새로 채점하는 학생은 처음부터 만점이고, 학생별로 낮출 수 있다.
+- 이미 저장된 성적은 선생님이 SQL로 한 번에 바꾼다(성적 행이 있는 학생만, 없는 학생에게 행을 새로 만들지는 않음):
+  `update archery_grades set sincerity=2, technique=2, lifelink=2, ref_absent=false, reflection_score=5, total_score=accuracy_score+posture_score+5, updated_at=now();`
+  로컬 Postgres에서 확인: 서버 계산(admin_upsert_archery_grade)과 같은 총점이 나온다.
+- 테스트 환경 메모: 가짜 구글 포트를 54500에서 **18500**으로 옮겼다. 54500은 임시(ephemeral) 포트 범위라 바깥으로 나가는 연결과 겹쳐 EADDRINUSE가 났다.
