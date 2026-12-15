@@ -474,3 +474,7 @@ supabase/schema.sql            전체 스키마 + RPC 함수 (Supabase SQL Edito
   `update archery_grades set sincerity=2, technique=2, lifelink=2, ref_absent=false, reflection_score=5, total_score=accuracy_score+posture_score+5, updated_at=now();`
   로컬 Postgres에서 확인: 서버 계산(admin_upsert_archery_grade)과 같은 총점이 나온다.
 - 테스트 환경 메모: 가짜 구글 포트를 54500에서 **18500**으로 옮겼다. 54500은 임시(ephemeral) 포트 범위라 바깥으로 나가는 연결과 겹쳐 EADDRINUSE가 났다.
+- **12/15 보완:** "채점 안 한 학생도 성찰은 최고점".
+  - 명단 표의 「성찰」 칸과 CSV 내보내기에서, 성적 행이 없는 학생도 성찰 **5점**(CSV는 2·2·2·5)으로 나오게 했다.
+  - DB에 성적 행을 새로 만들지는 않았다. 만들면 "채점한 학생"으로 잡혀서 「다음 학생」·명단 표시가 틀어진다. 정확도·자세·총점은 채점 전이면 "-" 그대로다.
+  - 채점해서 저장하면 기본값(2·2·2)이 그대로 저장된다.

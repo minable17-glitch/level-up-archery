@@ -532,7 +532,7 @@ export default function AdminGrading({ classId }) {
       return {
         studentNumber: s.student_number, studentName: s.name,
         ...state,
-        accuracy: grade ? grade.accuracy_score : '', posture: grade ? grade.posture_score : '', reflection: grade ? grade.reflection_score : '',
+        accuracy: grade ? grade.accuracy_score : '', posture: grade ? grade.posture_score : '', reflection: grade ? grade.reflection_score : 5, // 성찰(성장일지)은 채점 전이어도 만점
         total: grade ? grade.total_score : '',
         memo: memos[s.student_id] || '',
       };
@@ -641,7 +641,7 @@ export default function AdminGrading({ classId }) {
                       <td>{kindsIn.length ? kindsIn : '-'}</td>
                       {focus !== 'posture' && <td>{grade ? `${grade.accuracy_score}${Array.isArray(grade.shots) ? ` (${grade.shots.map((x) => (x == null ? '·' : x ? 'O' : 'X')).join('')})` : ''}` : '-'}</td>}
                       {focus !== 'record' && <td>{grade ? grade.posture_score : '-'}</td>}
-                      {focus === 'all' && <td>{grade ? grade.reflection_score : '-'}</td>}
+                      {focus === 'all' && <td title={grade ? '' : '성찰(성장일지)은 채점 전이어도 기본 만점'}>{grade ? grade.reflection_score : 5}</td>}
                       <td><b>{grade ? grade.total_score : '-'}</b></td>
                       <td className="memo-cell" title={memos[s.student_id] || ''}>{memos[s.student_id] || ''}</td>
                     </tr>
