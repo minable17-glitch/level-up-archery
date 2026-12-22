@@ -14,6 +14,7 @@ import AdminGrading from './AdminGrading';
 import StudentPreview from './StudentPreview';
 import VideoEntryCard from './VideoEntryCard';
 import RosterCleanup from './RosterCleanup';
+import RecordsExport from './RecordsExport';
 import { TargetIcon, ChevronIcon } from './icons';
 
 const SUB_TABS = [
@@ -345,6 +346,7 @@ function ClassPicker({ onSelect, onLogout, notice, onOpenVideo }) {
           ))}
         </div>
 
+        {classes.length > 0 && <RecordsExport classes={classes} />}
         {classes.length > 0 && <RosterCleanup classes={classes} />}
 
         <div className="card">

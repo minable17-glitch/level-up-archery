@@ -478,3 +478,13 @@ supabase/schema.sql            전체 스키마 + RPC 함수 (Supabase SQL Edito
   - 명단 표의 「성찰」 칸과 CSV 내보내기에서, 성적 행이 없는 학생도 성찰 **5점**(CSV는 2·2·2·5)으로 나오게 했다.
   - DB에 성적 행을 새로 만들지는 않았다. 만들면 "채점한 학생"으로 잡혀서 「다음 학생」·명단 표시가 틀어진다. 정확도·자세·총점은 채점 전이면 "-" 그대로다.
   - 채점해서 저장하면 기본값(2·2·2)이 그대로 저장된다.
+
+## 32. 📥 기록 엑셀로 받기 (12/22)
+- 학급 목록 화면(`AdminTab` 「반 고르기」)에 `RecordsExport` 카드를 넣었다. 전체 반 또는 한 반을 골라 .xlsx 파일 하나로 받는다.
+- 엑셀 라이브러리: `write-excel-file@4.1.1`(MIT, fflate만 씀). 누를 때만 불러온다.
+- `src/lib/recordsExport.js`:
+  - 기존 RPC로 반마다 불러온다: `admin_list_students`, `days`, `admin_list_reflection_questions_by_class`, `admin_list_shooting_logs`, `admin_list_reflections`, `admin_list_reflection_answers`.
+  - 서버가 한 번에 최대 1000줄만 주므로 `.range()`로 나눠서 전부 받는다(`p_limit` 100000).
+  - `buildRecordSheets`가 시트 5개를 만든다: 정확도 요약(학생별: 횟수·총 명중·명중률·최고·첫/마지막·일차별), 정확도 기록(일차별: 명중·불발·명중률·활 번호·조준 조언·조준기 전/후), 성장일지 모음(학생별, 세특 쓸 때 보기 좋게 일차 순으로 한 칸에), 성장일지(일차별: 사용한 방법·한 줄 기록·질문별 답), 성찰 질문별 답.
+  - 파일 이름은 영어(`archery_records_all_월-일.xlsx`). 한글 파일 이름은 일부 브라우저에서 깨진다.
+- SQL이나 함수 배포는 필요 없다. 테스트: `export-test.cjs`. 가짜 서버로 답 1101개가 모두 들어오는 것(1000줄 넘김 처리)을 확인하고, 시트 내용은 xlsx를 풀어서 확인했다.
